@@ -44,6 +44,7 @@ const SECTION_TYPES = [
   { id: 'make_sentence', label: 'Make Sentence', icon: PenTool },
   { id: 'math_box', label: 'Math / Work Space', icon: FileText },
   { id: 'math_vertical', label: 'Vertical Math (Column)', icon: Calculator },
+  { id: 'math_missing_digit', label: 'Missing Digit Math', icon: Calculator },
   { id: 'passage_cloze', label: 'Passage / Cloze', icon: BookMarked },
   { id: 'tick_sentence', label: 'Tick Correct Sentence', icon: CheckSquare }
 ];
@@ -97,6 +98,11 @@ export function estimateItemHeightMm(sectionType, item) {
       const maxRows = Math.max(1, numbers.length);
       return maxRows * 6.2 + 18;
     }
+    case 'math_missing_digit': {
+      const rows = (item.rows || []).filter(r => r && r.trim());
+      const maxRows = Math.max(1, rows.length) + 2; // rows + result + answer
+      return maxRows * 7.5 + 12;
+    }
     case 'passage_cloze':
       return wrappedTextLines * 7.4 + 6;
     case 'matching':
@@ -139,6 +145,92 @@ export function formatLastModified(dateString) {
 export function countWorksheetItems(sheet) {
   if (!sheet || !Array.isArray(sheet.sections)) return 0;
   return sheet.sections.reduce((total, sec) => total + (sec.items?.length || 0), 0);
+}
+
+/**
+ * Shared CSS Grid renderer for math_missing_digit items
+ * Uses true CSS Grid with fixed column widths to ensure pixel-perfect alignment
+ * across all rendering contexts (live preview, print area, PDF, answer key)
+ */
+export function renderMissingDigitMathGrid(item, renderContext = 'html') {
+  // Parse rows and resultRow, replace '_' with '□'
+  const rows = (item.rows || []).map(r => String(r).trim()).filter(Boolean);
+  const resultRow = String(item.resultRow || '').trim();
+  
+  // Compute maxCols for strict alignment
+  const maxCols = Math.max(...rows.map(r => r.length), resultRow.length, 1);
+  
+  // Left-pad all rows to maxCols
+  const paddedRows = rows.map(r => r.padStart(maxCols, ' '));
+  const paddedResultRow = resultRow.padStart(maxCols, ' ');
+  
+  // Helper to render a single cell (20px × 20px box or digit)
+  const renderCell = (char, cellIdx) => {
+    if (char === '□' || char === '_') {
+      return (
+        <span 
+          key={`cell-${cellIdx}`}
+          style={{ 
+            width: '20px', 
+            height: '20px',
+            border: '1.5px solid #475569', 
+            borderRadius: '3px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#fff',
+            flexShrink: 0
+          }}
+        >
+          &nbsp;
+        </span>
+      );
+    }
+    if (char === ' ') {
+      return (
+        <span 
+          key={`space-${cellIdx}`}
+          style={{ 
+            width: '20px', 
+            height: '20px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0
+          }}
+        >
+          &nbsp;
+        </span>
+      );
+    }
+    // Digit
+    return (
+      <span 
+        key={`digit-${cellIdx}`}
+        style={{ 
+          width: '20px', 
+          height: '20px',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontWeight: 600,
+          fontVariantNumeric: 'tabular-nums',
+          flexShrink: 0,
+          lineHeight: 1
+        }}
+      >
+        {char}
+      </span>
+    );
+  };
+
+  return {
+    maxCols,
+    paddedRows,
+    paddedResultRow,
+    renderCell,
+    operator: item.operator || '−'
+  };
 }
 
 // Fallback heuristic pagination for instant SSR and initial render
@@ -859,6 +951,25 @@ export function resolveSolvedItem(section, item, idx) {
       };
     }
 
+    case 'math_missing_digit': {
+      const rows = (item.rows || []).map(r => String(r).trim()).filter(Boolean);
+      const resultRow = String(item.resultRow || '').trim();
+      const rawAnswer = item.answer && String(item.answer).trim();
+      const operator = item.operator || '−';
+
+      return {
+        type,
+        itemIndex: idx,
+        rows,
+        resultRow,
+        operator,
+        answer: rawAnswer || '',
+        displayAnswer: rawAnswer || '',
+        isProvided: Boolean(rawAnswer),
+        explanation
+      };
+    }
+
     default: {
       const rawAns = item.answer && String(item.answer).trim();
       return {
@@ -940,6 +1051,12 @@ export function estimateSolvedItemHeightMm(section, item, idx) {
       const maxRows = Math.max(1, numbers.length);
       const answerLen = (solved.answer || '').length;
       baseHeight = maxRows * 5.2 + answerLen * 0.4 + 10.0;
+      break;
+    }
+    case 'math_missing_digit': {
+      const rows = (solved.rows || []).length;
+      const hasAnswer = solved.answer && solved.answer.length > 0;
+      baseHeight = (rows + 2) * 6.5 + (hasAnswer ? 3.0 : 0) + 2.0;
       break;
     }
     default: {
@@ -1294,6 +1411,83 @@ export function SolvedItemCard({ section, item, idx, startIndex = 0 }) {
                 <div className="border-t border-slate-900"></div>
                 <div className="text-right font-bold text-indigo-950">{solved.answer}</div>
               </div>
+            </div>
+          </div>
+        );
+      }
+
+      case 'math_missing_digit': {
+        const { maxCols, paddedRows, paddedResultRow, renderCell, operator } = renderMissingDigitMathGrid(solved);
+
+        return (
+          <div className="text-xs text-slate-900">
+            <div className="font-bold text-slate-800 mb-2">{itemNumber}. Missing Digit Math:</div>
+            <div 
+              className="pl-4"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `20px repeat(${maxCols}, 20px)`,
+                columnGap: '2px',
+                rowGap: '4px',
+                alignItems: 'center',
+                justifyItems: 'center',
+                fontVariantNumeric: 'tabular-nums',
+                fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace",
+                fontSize: '14px',
+                fontWeight: 700,
+                lineHeight: 1
+              }}
+            >
+              {/* Operand rows */}
+              {paddedRows.map((row, rIdx) => (
+                <React.Fragment key={`row-${rIdx}`}>
+                  {/* Column 1: operator (only on last row) */}
+                  {rIdx === paddedRows.length - 1 && operator && (
+                    <span style={{ 
+                      fontSize: '15px', 
+                      fontWeight: 700,
+                      textAlign: 'center'
+                    }}>
+                      {operator}
+                    </span>
+                  )}
+                  {rIdx !== paddedRows.length - 1 && (
+                    <span />
+                  )}
+                  {/* Columns 2..maxCols+1: digits/boxes */}
+                  {row.split('').map((char, cellIdx) => renderCell(char, cellIdx))}
+                </React.Fragment>
+              ))}
+              {/* Horizontal line spanning all columns */}
+              <div 
+                style={{
+                  gridColumn: '1 / -1',
+                  width: '100%',
+                  height: 0,
+                  borderTop: '1.5px solid #0f172a',
+                  margin: '2px 0'
+                }}
+              />
+              {/* Result row */}
+              <span /> {/* Empty operator column */}
+              {paddedResultRow.split('').map((char, cellIdx) => renderCell(char, cellIdx))}
+              {/* Solution if provided */}
+              {solved.answer && (
+                <>
+                  <div 
+                    style={{
+                      gridColumn: '1 / -1',
+                      width: '100%',
+                      height: 0,
+                      borderTop: '1.5px solid #0f172a',
+                      margin: '2px 0'
+                    }}
+                  />
+                  <span style={{ gridColumn: '1 / -1', textAlign: 'right', color: '#059669', fontWeight: 700, letterSpacing: '2px', marginTop: '4px' }}>
+                    {solved.answer}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         );
@@ -3397,6 +3591,92 @@ export function WafiWorksheetBuilder({
               break;
             }
 
+            case 'math_missing_digit': {
+              // Compute maxCols for strict column alignment
+              const cleanRows = (solved.rows || []).map(r => String(r).trim()).filter(Boolean);
+              const cleanResultRow = String(solved.resultRow || '').trim();
+              const maxCols = Math.max(...cleanRows.map(r => r.length), cleanResultRow.length, 1);
+              
+              // Left-pad all rows to maxCols for alignment
+              const paddedRows = cleanRows.map(r => r.padStart(maxCols, ' '));
+              const paddedResultRow = cleanResultRow.padStart(maxCols, ' ');
+              
+              const maxRows = Math.max(1, paddedRows.length) + 1; // rows + resultRow
+              blockH = maxRows * 5.5 + 8.0;
+              if (!isDryRun) {
+                // Item number
+                cCtx.fillStyle = '#020617';
+                cCtx.font = `700 3.8px ${fontStack}`;
+                cCtx.textAlign = 'left';
+                cCtx.fillText(`${startNum}.`, MARGIN_LEFT, curY + 1.5);
+
+                // Helper to draw a cell (24px × 24px column)
+                const drawCell = (char, cellX, cellY) => {
+                  const colStepMm = 7.2; // ≈ 24px in mm
+                  const colCenterX = cellX + colStepMm / 2;
+                  
+                  if (char === '□' || char === '_') {
+                    // Draw 20px × 20px box centered in column
+                    const boxSizeMm = 5.8; // ≈ 20px in mm
+                    cCtx.strokeStyle = '#475569';
+                    cCtx.lineWidth = 0.4;
+                    cCtx.strokeRect(colCenterX - boxSizeMm / 2, cellY - boxSizeMm / 2, boxSizeMm, boxSizeMm);
+                  } else if (char !== ' ') {
+                    // Draw digit centered in column
+                    cCtx.fillStyle = '#020617';
+                    cCtx.font = `600 3.8px ${fontStack}`;
+                    cCtx.textAlign = 'center';
+                    cCtx.fillText(char, colCenterX, cellY);
+                  }
+                  // If char === ' ', leave empty
+                };
+
+                const operatorColWidth = 7.2; // ≈ 24px for operator column
+                const stackX = MARGIN_LEFT + 15 + operatorColWidth; // Start after operator column
+                const cellHeight = 4.8;
+
+                // Draw operand rows
+                paddedRows.forEach((row, rIdx) => {
+                  const rowY = curY + 2.0 + rIdx * cellHeight;
+
+                  // Draw operator on last row in dedicated column
+                  if (rIdx === paddedRows.length - 1 && solved.operator) {
+                    cCtx.fillStyle = '#020617';
+                    cCtx.font = `600 3.8px ${fontStack}`;
+                    cCtx.textAlign = 'center';
+                    cCtx.fillText(solved.operator, MARGIN_LEFT + 15 + operatorColWidth / 2, rowY);
+                  }
+
+                  // Draw digits/boxes in fixed-width columns, right-to-left alignment
+                  const chars = row.split('');
+                  chars.forEach((char, colIdx) => {
+                    const cellX = stackX + colIdx * 7.2; // 7.2mm per column
+                    drawCell(char, cellX, rowY);
+                  });
+                });
+
+                // Draw horizontal line spanning operator + all columns
+                const lineY = curY + 2.0 + paddedRows.length * cellHeight;
+                cCtx.strokeStyle = '#0f172a';
+                cCtx.lineWidth = 0.4;
+                cCtx.beginPath();
+                cCtx.moveTo(MARGIN_LEFT + 15, lineY); // Start from operator column
+                cCtx.lineTo(stackX + maxCols * 7.2, lineY); // End after all data columns
+                cCtx.stroke();
+
+                // Draw result row
+                const resultY = lineY + 4.5;
+                const resultChars = paddedResultRow.split('');
+                resultChars.forEach((char, colIdx) => {
+                  const cellX = stackX + colIdx * 7.2;
+                  drawCell(char, cellX, resultY);
+                });
+
+                lastContentBaseline = resultY + 2.0;
+              }
+              break;
+            }
+
             default: {
               const qText = `${startNum}. ${solved.question}`;
               const qLines = wrapTextLines(cCtx, qText, CONTENT_W - 4);
@@ -3652,6 +3932,8 @@ export function WafiWorksheetBuilder({
             ? { id: newId, prompt: 'Problem:', boxHeight: 26, answer: '' }
             : s.type === 'math_vertical'
             ? { id: newId, numbers: ['53,426', '4,28,327'], operator: '+', answer: '' }
+            : s.type === 'math_missing_digit'
+            ? { id: newId, rows: ['68645', '□6□2□'], operator: '−', resultRow: '4□423', answer: '', explanation: '' }
             : s.type === 'passage_cloze'
             ? { id: newId, passage: 'The men worked ( patient / patiently ) under the hot sun. They were very ___________.', answer: 'patiently' }
             : s.type === 'tick_sentence'
@@ -3733,6 +4015,38 @@ export function WafiWorksheetBuilder({
           .filter(Boolean);
         
         return { id, numbers: operands, operator, answer: ansPart };
+      } else if (section.type === 'math_missing_digit') {
+        // Parse: "row1 | row2 | resultRow | answer"  or "68645 | _6_2_ | 4_423 | 42423"
+        // Auto-detect operator if row2 starts with - or + prefix
+        const parts = line.split('|').map(p => p.trim());
+        const rows = [];
+        let resultRow = '';
+        let answerStr = '';
+        let operator = '−';
+
+        if (parts.length >= 2) {
+          // Check if row2 starts with operator
+          let row2 = parts[1];
+          if (/^[+−-]/.test(row2)) {
+            operator = row2[0] === '+' ? '+' : (row2[0] === '−' ? '−' : '−');
+            row2 = row2.slice(1).trim();
+          }
+          rows.push(parts[0]);
+          rows.push(row2);
+        }
+
+        if (parts.length >= 3) {
+          resultRow = parts[2];
+        }
+        if (parts.length >= 4) {
+          answerStr = parts[3];
+        }
+
+        // Convert _ to □ in rows and resultRow
+        const normalizedRows = rows.map(r => r.replace(/_/g, '□'));
+        const normalizedResultRow = resultRow.replace(/_/g, '□');
+
+        return { id, rows: normalizedRows, operator, resultRow: normalizedResultRow, answer: answerStr, explanation: '' };
       } else if (section.type === 'passage_cloze') {
         return { id, passage: line, answer: '' };
       } else if (section.type === 'tick_sentence') {
@@ -4358,7 +4672,7 @@ export function WafiWorksheetBuilder({
                     Mathematics
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {['math_vertical', 'math_box'].map((typeId) => {
+                    {['math_vertical', 'math_missing_digit', 'math_box'].map((typeId) => {
                       const type = SECTION_TYPES.find((t) => t.id === typeId);
                       const Icon = type?.icon;
                       return (
@@ -4744,6 +5058,73 @@ export function WafiWorksheetBuilder({
                           </>
                         )}
 
+                        {section.type === 'math_missing_digit' && (
+                          <>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Top Numbers (one per line, use □ or _ for blanks)
+                              </label>
+                              <textarea
+                                placeholder="68645&#10;□6□2□"
+                                value={(item.rows || []).join('\n')}
+                                onChange={(e) => {
+                                  const lines = e.target.value.split('\n');
+                                  updateItem(section.id, item.id, { rows: lines });
+                                }}
+                                className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono"
+                                rows={3}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const textarea = document.getElementById(`math-missing-digit-rows-${item.id}`);
+                                  const currentText = (item.rows || []).join('\n') || '';
+                                  const blank = '□';
+                                  if (textarea) {
+                                    const start = textarea.selectionStart ?? currentText.length;
+                                    const newText = currentText.slice(0, start) + blank + currentText.slice(start);
+                                    updateItem(section.id, item.id, { rows: newText.split('\n') });
+                                    setTimeout(() => {
+                                      textarea.focus();
+                                      textarea.setSelectionRange(start + blank.length, start + blank.length);
+                                    }, 0);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors shadow-2xs"
+                                title="Insert blank box (□)"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>Insert Box (□)</span>
+                              </button>
+                            </div>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Operator</label>
+                              <select
+                                value={item.operator || '−'}
+                                onChange={(e) => updateItem(section.id, item.id, { operator: e.target.value })}
+                                className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                              >
+                                <option value="+">+</option>
+                                <option value="−">−</option>
+                                <option value="×">×</option>
+                                <option value="÷">÷</option>
+                              </select>
+                            </div>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Result Row (use □ or _ for blanks, e.g., 4□423)
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="4□423"
+                                value={item.resultRow || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { resultRow: e.target.value })}
+                                className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono"
+                              />
+                            </div>
+                          </>
+                        )}
+
                         {section.type === 'passage_cloze' && (
                           <div className="space-y-2 mb-2">
                             <div>
@@ -4844,7 +5225,7 @@ export function WafiWorksheetBuilder({
                           </div>
                         )}
 
-                        {!['matching', 'word_meaning', 'word_meaning_only', 'make_sentence', 'mcq', 'math_box', 'passage_cloze', 'tick_sentence', 'math_vertical'].includes(section.type) && (
+                        {!['matching', 'word_meaning', 'word_meaning_only', 'make_sentence', 'mcq', 'math_box', 'passage_cloze', 'tick_sentence', 'math_vertical', 'math_missing_digit'].includes(section.type) && (
                           <textarea
                             id={section.type === 'fill_blanks' ? `prompt-fb-${item.id}` : undefined}
                             placeholder={
@@ -5749,6 +6130,89 @@ export function WafiWorksheetBuilder({
                     </div>
                   )}
 
+                  {/* 7.6. Missing Digit Math – MEASUREMENT HARNESS (TRUE CSS GRID) */}
+                  {section.type === 'math_missing_digit' && (
+                    <div 
+                      className="missing-digit-math-grid"
+                      style={{ 
+                        display: 'grid',
+                        gridTemplateColumns: `repeat(3, minmax(0, 1fr))`,
+                        gap: '20px',
+                        marginTop: '8px'
+                      }}
+                    >
+                      {(section.items || []).map((item, idx) => {
+                        const { maxCols, paddedRows, paddedResultRow, renderCell, operator } = renderMissingDigitMathGrid(item);
+
+                        return (
+                          <div 
+                            key={item.id || idx} 
+                            className="missing-digit-math-item"
+                            data-measure-item={`${secIdx}-${idx}`}
+                            style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}
+                          >
+                            <span style={{ fontSize: '14px', fontWeight: 'bold', marginTop: '4px', minWidth: '16px' }}>
+                              {idx + 1}.
+                            </span>
+                            <div style={{ flex: 1 }}>
+                              <div 
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: `20px repeat(${maxCols}, 20px)`,
+                                  columnGap: '2px',
+                                  rowGap: '4px',
+                                  alignItems: 'center',
+                                  justifyItems: 'center',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  fontSize: '16px',
+                                  fontWeight: 700,
+                                  fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace",
+                                  marginTop: '4px',
+                                  lineHeight: '1.9'
+                                }}
+                              >
+                                {/* Operand rows */}
+                                {paddedRows.map((row, rIdx) => (
+                                  <React.Fragment key={`row-${rIdx}`}>
+                                    {/* Column 1: operator (only on last row) */}
+                                    {rIdx === paddedRows.length - 1 && operator && (
+                                      <span style={{ 
+                                        fontSize: '15px', 
+                                        fontWeight: 700,
+                                        textAlign: 'center',
+                                        lineHeight: 1
+                                      }}>
+                                        {operator}
+                                      </span>
+                                    )}
+                                    {rIdx !== paddedRows.length - 1 && (
+                                      <span />
+                                    )}
+                                    {/* Columns 2..maxCols+1: digits/boxes */}
+                                    {row.split('').map((char, cellIdx) => renderCell(char, cellIdx))}
+                                  </React.Fragment>
+                                ))}
+                                {/* Horizontal line spanning all columns */}
+                                <div 
+                                  style={{
+                                    gridColumn: '1 / -1',
+                                    width: '100%',
+                                    height: 0,
+                                    borderTop: '1.5px solid #1e293b',
+                                    margin: '2px 0'
+                                  }}
+                                />
+                                {/* Result row */}
+                                <span /> {/* Empty operator column */}
+                                {paddedResultRow.split('').map((char, cellIdx) => renderCell(char, cellIdx))}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {/* Section gap marker */}
                   <div data-measure-section-gap={secIdx} style={{ height: '18px', margin: 0, padding: 0 }} />
                 </section>
@@ -6139,6 +6603,91 @@ export function WafiWorksheetBuilder({
                                       </div>
                                       <div style={{ borderTop: '1.5px solid #0f172a' }}></div>
                                       <div style={{ height: '9mm' }}></div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* 7.6 Missing Digit Math (TRUE CSS GRID) */}
+                        {section.type === 'math_missing_digit' && (
+                          <div 
+                            className="missing-digit-math-grid"
+                            style={{ 
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                              gap: '20px',
+                              marginTop: '8px'
+                            }}
+                            data-measure-item={`${worksheet.sections.indexOf(section)}-grid`}
+                          >
+                            {section.items.map((item, idx) => {
+                              const { maxCols, paddedRows, paddedResultRow, renderCell, operator } = renderMissingDigitMathGrid(item);
+
+                              return (
+                                <div 
+                                  key={item.id} 
+                                  className="missing-digit-math-item"
+                                  data-measure-item={`${worksheet.sections.indexOf(section)}-${idx}`}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                                    <span style={{ fontSize: '14px', fontWeight: 'bold', marginTop: '4px', minWidth: '16px' }}>
+                                      {section.startIndex + idx + 1}.
+                                    </span>
+                                    <div style={{ flex: 1 }}>
+                                      <div 
+                                        style={{
+                                          display: 'grid',
+                                          gridTemplateColumns: `20px repeat(${maxCols}, 20px)`,
+                                          columnGap: '2px',
+                                          rowGap: '4px',
+                                          alignItems: 'center',
+                                          justifyItems: 'center',
+                                          fontVariantNumeric: 'tabular-nums',
+                                          fontSize: '16px',
+                                          fontWeight: 700,
+                                          fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace",
+                                          marginTop: '4px',
+                                          lineHeight: '1.9'
+                                        }}
+                                      >
+                                        {/* Operand rows */}
+                                        {paddedRows.map((row, rIdx) => (
+                                          <React.Fragment key={`row-${rIdx}`}>
+                                            {/* Column 1: operator (only on last row) */}
+                                            {rIdx === paddedRows.length - 1 && operator && (
+                                              <span style={{ 
+                                                fontSize: '15px', 
+                                                fontWeight: 700,
+                                                textAlign: 'center',
+                                                lineHeight: 1
+                                              }}>
+                                                {operator}
+                                              </span>
+                                            )}
+                                            {rIdx !== paddedRows.length - 1 && (
+                                              <span />
+                                            )}
+                                            {/* Columns 2..maxCols+1: digits/boxes */}
+                                            {row.split('').map((char, cellIdx) => renderCell(char, cellIdx))}
+                                          </React.Fragment>
+                                        ))}
+                                        {/* Horizontal line spanning all columns */}
+                                        <div 
+                                          style={{
+                                            gridColumn: '1 / -1',
+                                            width: '100%',
+                                            height: 0,
+                                            borderTop: '1.5px solid #1e293b',
+                                            margin: '2px 0'
+                                          }}
+                                        />
+                                        {/* Result row */}
+                                        <span /> {/* Empty operator column */}
+                                        {paddedResultRow.split('').map((char, cellIdx) => renderCell(char, cellIdx))}
+                                      </div>
                                     </div>
                                   </div>
                                 </div>
