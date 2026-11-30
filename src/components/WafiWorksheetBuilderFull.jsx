@@ -1168,7 +1168,21 @@ export function SolvedItemCard({ section, item, idx, startIndex = 0 }) {
 
   const renderContent = () => {
     switch (section.type) {
-      case 'short_qa':
+      case 'short_qa': {
+        return (
+          <div className="text-xs text-slate-900">
+            <div className="flex items-baseline gap-1.5 font-semibold text-slate-800 mb-0.5" style={{ whiteSpace: 'pre-line' }}>
+              <span className="font-bold shrink-0">{itemNumber}.</span>
+              <span>{solved.question}</span>
+            </div>
+            <div className="pl-4 text-indigo-950 font-medium bg-slate-50 border-l-2 border-indigo-500 py-1 px-2 rounded-r">
+              <span className="font-bold text-indigo-700 mr-1.5">Ans:</span>
+              <span>{solved.answer}</span>
+            </div>
+          </div>
+        );
+      }
+
       case 'math_box': {
         return (
           <div className="text-xs text-slate-900">
@@ -1344,12 +1358,13 @@ export function SolvedItemCard({ section, item, idx, startIndex = 0 }) {
       }
 
       case 'math_vertical': {
+        const cleanNumbers = (solved.numbers || []).map(num => String(num).replace(/[+\-−×*÷/]/g, '').trim());
         return (
           <div className="text-xs text-slate-900">
             <div className="font-bold text-slate-800 mb-2">{itemNumber}. Vertical Math:</div>
             <div className="pl-4">
               <div className="font-mono text-xs" style={{ fontVariantNumeric: 'tabular-nums', letterSpacing: '0.45em', lineHeight: '1.8', fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace", fontSize: '17px', fontWeight: 700 }}>
-                {(solved.numbers || []).map((num, nIdx, arr) => (
+                {cleanNumbers.map((num, nIdx, arr) => (
                   <div key={nIdx} className="text-right" style={{ paddingBottom: nIdx === arr.length - 1 ? '4px' : '0' }}>
                     {nIdx === arr.length - 1 && solved.operator && (
                       <span className="inline-block mr-2" style={{ fontSize: '17px', fontWeight: 700 }}>{solved.operator}</span>
@@ -2791,11 +2806,12 @@ export function WafiWorksheetBuilder({
               ctx.fillText(numStr, MARGIN_LEFT + 1, y);
 
               ctx.font = `500 3.9px ${fontStack}`;
-              const lines = wrapTextLines(ctx, item.prompt, CONTENT_W - 8);
-              lines.forEach((line, lIdx) => {
+              // Split prompt on explicit \n, then wrap each line
+              const promptLines = String(item.prompt || '').split(/\r?\n/).flatMap(rawLine => wrapTextLines(ctx, rawLine, CONTENT_W - 8));
+              promptLines.forEach((line, lIdx) => {
                 ctx.fillText(line, MARGIN_LEFT + 7.5, y + lIdx * 5.2);
               });
-              y += lines.length * 5.2 + 1;
+              y += promptLines.length * 5.2 + 1;
 
               const lineCount = item.lines ?? 3;
               for (let l = 0; l < lineCount; l += 1) {
@@ -3010,6 +3026,7 @@ export function WafiWorksheetBuilder({
               const itemX = MARGIN_LEFT + 2 + colIdx * colWidth;
               const itemY = currentRowY;
               const numbers = (item.numbers || []).filter(n => n && n.trim());
+              const cleanNumbers = numbers.map(num => String(num).replace(/[+\-−×*÷/]/g, '').trim());
 
               // Item number
               ctx.fillStyle = '#020617';
@@ -3024,7 +3041,7 @@ export function WafiWorksheetBuilder({
               ctx.fillStyle = '#020617';
               ctx.letterSpacing = '2.4px'; // Add character spacing for PDF
               
-              numbers.forEach((num, nIdx, arr) => {
+              cleanNumbers.forEach((num, nIdx, arr) => {
                 const numY = itemY + 2.0 + nIdx * 4.4;
                 if (nIdx === arr.length - 1 && item.operator) {
                   // Last number with operator on left
@@ -3042,7 +3059,7 @@ export function WafiWorksheetBuilder({
               ctx.letterSpacing = '0px'; // Reset letter spacing
 
               // Single line after last operand
-              const lineY = itemY + 2.0 + (numbers.length - 1) * 4.4 + 1.0;
+              const lineY = itemY + 2.0 + (cleanNumbers.length - 1) * 4.4 + 1.0;
               ctx.strokeStyle = '#0f172a';
               ctx.lineWidth = 0.35;
               ctx.beginPath();
@@ -3774,34 +3791,33 @@ export function WafiWorksheetBuilder({
         const parts = line.split('|');
         return { id, word: parts[0]?.trim() || '', answer: parts[1]?.trim() || '', explanation: '' };
       } else if (section.type === 'math_vertical') {
-        // Parse: "53,426 + 4,28,327" or "53426 | 428327 | +"
-        let numbers = [];
-        let operator = '';
+        // Parse: "30006 + 849 + 17 + 542268" or "53,426 + 4,28,327 = 4,81,753"
+        let exprPart = line;
+        let ansPart = '';
         
-        // Try pipe-separated format first: "53426 | 428327 | +"
-        if (line.includes('|')) {
-          const parts = line.split('|').map(p => p.trim());
-          operator = parts[parts.length - 1] || '';
-          numbers = parts.slice(0, -1);
-          if (['+', '-', '×', 'x', '*'].includes(operator)) {
-            operator = operator === 'x' || operator === '*' ? '×' : operator;
-          } else {
-            // No operator found, treat last part as number
-            numbers = parts;
-            operator = '';
-          }
+        // Optional answer support: split on = or | first
+        const [expr, ans] = line.split(/[=|]/).map(s => s.trim());
+        exprPart = expr || line;
+        ansPart = ans || '';
+        
+        // Detect primary operator from exprPart
+        let operator = '';
+        if (/[×*]/.test(exprPart)) {
+          operator = '×';
+        } else if (/[÷/]/.test(exprPart)) {
+          operator = '÷';
+        } else if (/[−-]/.test(exprPart)) {
+          operator = /−/.test(exprPart) ? '−' : '-';
         } else {
-          // Try space-separated with operator: "53,426 + 4,28,327"
-          const match = line.match(/^(.*?)\s*([\+\-×x\*])\s*(.*)$/);
-          if (match) {
-            numbers = [match[1].trim(), match[3].trim()].filter(Boolean);
-            operator = match[2] === 'x' || match[2] === '*' ? '×' : match[2];
-          } else {
-            numbers = [line];
-            operator = '';
-          }
+          operator = '+';
         }
-        return { id, numbers: numbers.filter(Boolean), operator, answer: '' };
+        
+        // Split by ALL occurrences of operators
+        const operands = exprPart.split(/\s*[+\-−×*÷/]\s*/)
+          .map(s => s.trim())
+          .filter(Boolean);
+        
+        return { id, numbers: operands, operator, answer: ansPart };
       } else if (section.type === 'passage_cloze') {
         return { id, passage: line, answer: '' };
       } else if (section.type === 'tick_sentence') {
@@ -5558,7 +5574,7 @@ export function WafiWorksheetBuilder({
                         const ansLabel = section.answerLabel !== undefined ? section.answerLabel : 'Ans:';
                         return (
                           <li key={item.id || idx} data-measure-item={`${secIdx}-${idx}`}>
-                            <div className="flex items-baseline gap-3 mb-2">
+                            <div className="flex items-baseline gap-3 mb-2" style={{ whiteSpace: 'pre-line' }}>
                               <span className="font-bold">{idx + 1}.</span>
                               <span>{item.prompt}</span>
                             </div>
@@ -5780,6 +5796,7 @@ export function WafiWorksheetBuilder({
                     >
                       {(section.items || []).map((item, idx) => {
                         const numbers = (item.numbers || []).filter(n => n && n.trim());
+                        const cleanNumbers = numbers.map(num => String(num).replace(/[+\-−×*÷/]/g, '').trim());
                         return (
                           <div 
                             key={item.id || idx} 
@@ -5802,7 +5819,7 @@ export function WafiWorksheetBuilder({
                                   lineHeight: '1.8'
                                 }}
                               >
-                                {numbers.map((num, nIdx, arr) => (
+                                {cleanNumbers.map((num, nIdx, arr) => (
                                   <div key={nIdx} style={{ textAlign: 'right', paddingBottom: nIdx === arr.length - 1 ? '4px' : '0' }}>
                                     {nIdx === arr.length - 1 && item.operator && (
                                       <span style={{ display: 'inline-block', paddingRight: '12px', marginRight: '4px', textAlign: 'left', fontSize: '20px', fontWeight: 700 }}>
@@ -6176,6 +6193,7 @@ export function WafiWorksheetBuilder({
                           >
                             {section.items.map((item, idx) => {
                               const numbers = (item.numbers || []).filter(n => n && n.trim());
+                              const cleanNumbers = numbers.map(num => String(num).replace(/[+\-−×*÷/]/g, '').trim());
                               return (
                                 <div 
                                   key={item.id} 
@@ -6198,7 +6216,7 @@ export function WafiWorksheetBuilder({
                                           lineHeight: '1.8'
                                         }}
                                       >
-                                        {numbers.map((num, nIdx, arr) => (
+                                        {cleanNumbers.map((num, nIdx, arr) => (
                                           <div key={nIdx} style={{ textAlign: 'right', paddingBottom: nIdx === arr.length - 1 ? '4px' : '0' }}>
                                             {nIdx === arr.length - 1 && item.operator && (
                                               <span style={{ display: 'inline-block', paddingRight: '12px', marginRight: '4px', textAlign: 'left', fontSize: '20px', fontWeight: 700 }}>
@@ -6579,6 +6597,8 @@ export function WafiWorksheetBuilder({
                   ? 'One word per line (or "Word | Answer")'
                   : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'make_sentence'
                   ? 'One word per line (or "Word | Example sentence")'
+                  : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'math_vertical'
+                  ? 'One equation per line (e.g. "30006 + 849 + 17 + 542268" or "53,426 + 4,28,327 = 4,81,753")'
                   : 'One item per line'}
               </p>
             </div>
