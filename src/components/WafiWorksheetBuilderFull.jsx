@@ -59,103 +59,7 @@ const DEFAULT_WORKSHEET = {
     subject: 'Science',
     chapter: 'Chapter 4: Water for Life (Book Exercise)'
   },
-  sections: [
-    {
-      id: 'sec-1',
-      type: 'fill_blanks',
-      title: 'A. Fill in the blanks.',
-      items: [
-        {
-          id: 'fb-1',
-          prompt: 'Water exists in __________ states in nature.',
-          answer: 'three'
-        },
-        {
-          id: 'fb-2',
-          prompt: 'Sea water is __________ in taste, so we cannot drink it.',
-          answer: 'salty'
-        },
-        {
-          id: 'fb-3',
-          prompt: 'The main natural source of fresh water on Earth is __________.',
-          answer: 'rain'
-        },
-        {
-          id: 'fb-4',
-          prompt: 'When water freezes, it turns into solid __________.',
-          answer: 'ice'
-        },
-        {
-          id: 'fb-5',
-          prompt: 'We should always boil or filter water before __________.',
-          answer: 'drinking'
-        }
-      ]
-    },
-    {
-      id: 'sec-2',
-      type: 'true_false',
-      title: 'B. Write True or False.',
-      items: [
-        {
-          id: 'tf-1',
-          prompt: 'About three-fourths of the Earth’s surface is covered with water.',
-          answer: 'True'
-        },
-        {
-          id: 'tf-2',
-          prompt: 'We should leave the water tap open while brushing our teeth.',
-          answer: 'False'
-        },
-        {
-          id: 'tf-3',
-          prompt: 'Steam is the gaseous form of water.',
-          answer: 'True'
-        },
-        {
-          id: 'tf-4',
-          prompt: 'Plants do not need water to make their food.',
-          answer: 'False'
-        }
-      ]
-    },
-    {
-      id: 'sec-3',
-      type: 'matching',
-      title: 'C. Match the items in Column A with Column B.',
-      items: [
-        { id: 'm-1', left: '1. Ice', right: 'a. Gaseous form of water', answer: '1 - c' },
-        { id: 'm-2', left: '2. Water vapour', right: 'b. Main source of fresh water', answer: '2 - a' },
-        { id: 'm-3', left: '3. Rain', right: 'c. Solid form of water', answer: '3 - b' },
-        { id: 'm-4', left: '4. River and pond', right: 'd. Sources of surface water', answer: '4 - d' }
-      ]
-    },
-    {
-      id: 'sec-4',
-      type: 'short_qa',
-      title: 'D. Answer the following questions in short.',
-      items: [
-        {
-          id: 'qa-1',
-          prompt: 'Name the three states of water with one example of each.',
-          lines: 3,
-          answer: 'The three states of water are solid (ice), liquid (water), and gas (water vapour).'
-        },
-        {
-          id: 'qa-2',
-          prompt: 'Write three daily uses of water at home.',
-          lines: 3,
-          answer: 'We use water for drinking, cooking food, and washing clothes.'
-        },
-        {
-          id: 'qa-3',
-          prompt: 'Why is sea water not suitable for drinking?',
-          lines: 3,
-          answer: 'Sea water contains a lot of dissolved salt, which makes it salty and unfit for drinking.'
-        }
-      ]
-    }
-  ]
+  sections: []
 };
 
 const STORAGE_KEY_BANK = 'wafi_hybrid_book_bank_v2';
@@ -240,6 +144,12 @@ export function countWorksheetItems(sheet) {
 // Fallback heuristic pagination for instant SSR and initial render
 export function paginateWorksheet(worksheet) {
   if (!worksheet || !Array.isArray(worksheet.sections)) return [];
+  
+  // If sections are empty, return a single blank page so header is still displayed
+  if (worksheet.sections.length === 0) {
+    return [{ pageNumber: 1, sections: [] }];
+  }
+  
   const pages = [];
   let currentPage = { pageNumber: 1, sections: [] };
   let remainingMm = A4_CONTENT_BUDGET_MM - PAGE_1_HEADER_MM;
@@ -397,6 +307,11 @@ export function paginateWorksheet(worksheet) {
 export function measureAndPaginate(container, sheet, showHeader = true) {
   if (!container || !sheet || !Array.isArray(sheet.sections)) {
     return paginateWorksheet(sheet);
+  }
+
+  // If sections are empty, return a single page with header so it displays
+  if (sheet.sections.length === 0) {
+    return [{ pageNumber: 1, sections: [] }];
   }
 
   const pages = [];
@@ -2175,7 +2090,7 @@ export function WafiWorksheetBuilder({
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
 
   // Studio navigation
-  const [activeTab, setActiveTab] = useState(DEFAULT_WORKSHEET.sections[0]?.id || 'sec-1');
+  const [activeTab, setActiveTab] = useState(() => worksheet.sections[0]?.id || '');
   const [mobileView, setMobileView] = useState('studio');
   const [showAnswerKey, setShowAnswerKey] = useState(false);
   const [paperFontStyle, setPaperFontStyle] = useState('serif');
@@ -2307,14 +2222,10 @@ export function WafiWorksheetBuilder({
 
   // --- Delete a Section ---
   const deleteSection = (sectionId) => {
-    if (worksheet.sections.length <= 1) {
-      showToast('Worksheet must have at least one section', 'error');
-      return;
-    }
     setWorksheet((prev) => {
       const filtered = prev.sections.filter((s) => s.id !== sectionId);
       if (activeTab === sectionId) {
-        setActiveTab(filtered[0]?.id || 'manual');
+        setActiveTab(filtered.length > 0 ? filtered[0]?.id : '');
       }
       return { ...prev, sections: filtered };
     });
@@ -3986,25 +3897,11 @@ export function WafiWorksheetBuilder({
         subject: worksheet.header?.subject || 'Science',
         chapter: 'New Practice Chapter'
       },
-      sections: [
-        {
-          id: `sec-${Date.now()}`,
-          type: 'short_qa',
-          title: 'A. Answer the following questions in short.',
-          items: [
-            {
-              id: `qa-${Date.now()}`,
-              prompt: 'Enter question here...',
-              lines: 3,
-              answer: ''
-            }
-          ]
-        }
-      ]
+      sections: []
     };
     setWorksheet(blankSheet);
     setEditingSavedId(newId);
-    setActiveTab(blankSheet.sections[0].id);
+    setActiveTab(blankSheet.sections[0]?.id || '');
     setSavedChapters((prev) => [blankSheet, ...prev]);
     setIsSavedDrawerOpen(false);
     setMobileView('studio');
@@ -4512,7 +4409,7 @@ export function WafiWorksheetBuilder({
           </div>
 
           {/* SECTION EDITING */}
-          {activeTab !== 'manual' && (
+          {activeTab !== 'manual' && worksheet.sections.length > 0 && (
             <div className="space-y-6">
               {worksheet.sections.map((section) =>
                 section.id === activeTab ? (
@@ -5020,6 +4917,15 @@ export function WafiWorksheetBuilder({
                   </div>
                 ) : null
               )}
+            </div>
+          )}
+
+          {/* EMPTY STATE - No Sections */}
+          {activeTab !== 'manual' && worksheet.sections.length === 0 && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center">
+              <Layers className="h-12 w-12 mx-auto mb-3 text-slate-400" />
+              <p className="text-sm font-medium text-slate-700 mb-2">No sections yet</p>
+              <p className="text-xs text-slate-600">Click <strong>+ Add Section</strong> above to start building your worksheet.</p>
             </div>
           )}
 
