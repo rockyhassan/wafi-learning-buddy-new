@@ -28,7 +28,8 @@ import {
   CloudOff,
   Lock,
   ArrowLeft,
-  CheckSquare
+  CheckSquare,
+  Calculator
 } from 'lucide-react';
 
 // --- Section Types for Textbook Exercises ---
@@ -39,7 +40,10 @@ const SECTION_TYPES = [
   { id: 'matching', label: 'Match Column A & B', icon: Table2 },
   { id: 'mcq', label: 'Multiple Choice (MCQ)', icon: ListChecks },
   { id: 'word_meaning', label: 'Word Meanings / Sentences', icon: Type },
+  { id: 'word_meaning_only', label: 'Word Meaning', icon: Type },
+  { id: 'make_sentence', label: 'Make Sentence', icon: PenTool },
   { id: 'math_box', label: 'Math / Work Space', icon: FileText },
+  { id: 'math_vertical', label: 'Vertical Math (Column)', icon: Calculator },
   { id: 'passage_cloze', label: 'Passage / Cloze', icon: BookMarked },
   { id: 'tick_sentence', label: 'Tick Correct Sentence', icon: CheckSquare }
 ];
@@ -180,12 +184,21 @@ export function estimateItemHeightMm(sectionType, item) {
       return wrappedTextLines * 5.8 + 13.5;
     case 'math_box':
       return wrappedTextLines * 5.4 + (Number(item.boxHeight) || 26) + 4;
+    case 'math_vertical': {
+      const numbers = (item.numbers || []).filter(n => n && n.trim());
+      const maxRows = Math.max(1, numbers.length);
+      return maxRows * 6.2 + 18;
+    }
     case 'passage_cloze':
       return wrappedTextLines * 7.4 + 6;
     case 'matching':
       return 7.6 + (item && item.left ? 8.5 : 0);
     case 'word_meaning':
       return 7.6;
+    case 'word_meaning_only':
+      return 9.5;
+    case 'make_sentence':
+      return 10.5;
     case 'tick_sentence': {
       const sentenceALen = (item.sentenceA || '').length;
       const sentenceBLen = (item.sentenceB || '').length;
@@ -237,7 +250,7 @@ export function paginateWorksheet(worksheet) {
 
   for (const section of worksheet.sections) {
     const sectionHeaderMm =
-      section.type === 'matching' || section.type === 'word_meaning' ? 15.5 : 9.0;
+      section.type === 'matching' || section.type === 'word_meaning' || section.type === 'word_meaning_only' || section.type === 'make_sentence' ? 15.5 : 9.0;
 
     if (!section.items || section.items.length === 0) {
       if (remainingMm < sectionHeaderMm) pushNewPage();
@@ -251,7 +264,7 @@ export function paginateWorksheet(worksheet) {
       continue;
     }
 
-    if (section.type === 'matching' || section.type === 'word_meaning') {
+    if (section.type === 'matching' || section.type === 'word_meaning' || section.type === 'word_meaning_only' || section.type === 'make_sentence') {
       const totalMatchingMm =
         sectionHeaderMm +
         section.items.reduce((sum, it) => sum + estimateItemHeightMm(section.type, it), 0) +
@@ -264,6 +277,75 @@ export function paginateWorksheet(worksheet) {
     let itemIdx = 0;
     let isContinuation = false;
 
+    // For math_vertical, process items in row chunks
+    if (section.type === 'math_vertical') {
+      const cols = Number(section.columnsPerRow) || 3;
+      const ROW_GAP_MM = 14 * PX_TO_MM; // 14px row gap = ~3.7mm
+      const FIRST_ROW_MARGIN_MM = 8 * PX_TO_MM; // 8px top margin = ~2.1mm
+      
+      while (itemIdx < section.items.length) {
+        const headerCost = isContinuation ? 10 : sectionHeaderMm;
+        
+        // Estimate first row height
+        const firstRowEndIdx = Math.min(itemIdx + cols, section.items.length);
+        const firstRowItems = section.items.slice(itemIdx, firstRowEndIdx);
+        const estimatedRowHeightMm = firstRowItems.reduce((sum, it) => sum + estimateItemHeightMm(section.type, it), 0) / firstRowItems.length;
+        const firstRowTopMarginMm = !isContinuation ? FIRST_ROW_MARGIN_MM : 0;
+        const firstRowMm = estimatedRowHeightMm + firstRowTopMarginMm;
+        
+        if (remainingMm < headerCost + firstRowMm && currentPage.sections.length > 0) {
+          pushNewPage();
+          isContinuation = false;
+        }
+
+        remainingMm -= headerCost;
+        
+        const pageItems = [];
+        const startIndex = itemIdx;
+        let pageUsedSecMm = headerCost;
+        let pageRowsCount = 0;
+
+        // Add complete rows
+        while (itemIdx < section.items.length) {
+          const rowEndIdx = Math.min(itemIdx + cols, section.items.length);
+          const rowItems = section.items.slice(itemIdx, rowEndIdx);
+          
+          // Estimate row height
+          const rowHeightEst = rowItems.reduce((sum, it) => sum + estimateItemHeightMm(section.type, it), 0) / rowItems.length;
+          const rowGapMm = pageRowsCount === 0 ? FIRST_ROW_MARGIN_MM : ROW_GAP_MM;
+          const rowMm = rowGapMm + rowHeightEst;
+
+          if (remainingMm - pageUsedSecMm < rowMm && pageItems.length > 0) {
+            break;
+          }
+
+          for (const item of rowItems) {
+            pageItems.push(item);
+          }
+          pageUsedSecMm += rowMm;
+          pageRowsCount += 1;
+          itemIdx += cols;
+        }
+
+        currentPage.sections.push({
+          ...section,
+          startIndex,
+          isContinuation,
+          items: pageItems
+        });
+
+        pageUsedSecMm += 4; // SEC_GAP_MM
+        remainingMm -= pageUsedSecMm;
+
+        if (itemIdx < section.items.length) {
+          pushNewPage();
+          isContinuation = true;
+        }
+      }
+      continue; // Skip to next section
+    }
+
+    // Non-atomic, non-math_vertical sections: item-by-item
     while (itemIdx < section.items.length) {
       const firstItemMm = estimateItemHeightMm(section.type, section.items[itemIdx]);
       const minNeededMm = (isContinuation ? 10 : sectionHeaderMm) + firstItemMm;
@@ -370,8 +452,8 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
       return;
     }
 
-    // Atomic sections (matching, word_meaning): keep intact on one page unless taller than full page
-    if (sec.type === 'matching' || sec.type === 'word_meaning') {
+    // Atomic sections (matching, word_meaning, word_meaning_only, make_sentence): keep intact on one page unless taller than full page
+    if (sec.type === 'matching' || sec.type === 'word_meaning' || sec.type === 'word_meaning_only' || sec.type === 'make_sentence') {
       const atomicEl = container.querySelector(`[data-measure-atomic="${secIdx}"]`);
       let atomicMm = 0;
       if (atomicEl) {
@@ -401,6 +483,87 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
     let itemIdx = 0;
     let isContinuation = false;
 
+    // For math_vertical, process items in row chunks
+    if (sec.type === 'math_vertical') {
+      const cols = Number(sec.columnsPerRow) || 3;
+      const ROW_GAP_MM = 14 * PX_TO_MM; // 14px row gap = ~3.7mm
+      const FIRST_ROW_MARGIN_MM = 8 * PX_TO_MM; // 8px top margin = ~2.1mm
+
+      while (itemIdx < sec.items.length) {
+        const headerCostMm = isContinuation ? contHeaderMm : normalHeaderMm;
+
+        // Measure first row height
+        const firstRowEndIdx = Math.min(itemIdx + cols, sec.items.length);
+        let firstRowHeightMm = 0;
+        for (let i = itemIdx; i < firstRowEndIdx; i++) {
+          const itemEl = container.querySelector(`[data-measure-item="${secIdx}-${i}"]`);
+          const rectH = itemEl ? itemEl.getBoundingClientRect().height * PX_TO_MM : 20;
+          firstRowHeightMm = Math.max(firstRowHeightMm, rectH);
+        }
+        
+        const firstRowTopMarginMm = !isContinuation ? FIRST_ROW_MARGIN_MM : 0;
+        const minNeededMm = headerCostMm + firstRowTopMarginMm + firstRowHeightMm;
+
+        if (currentUsedMm + minNeededMm > TARGET_INTERIOR_MM && currentPage.sections.length > 0) {
+          pushNewPage();
+          isContinuation = false;
+        }
+
+        const activeHeaderCostMm = isContinuation ? contHeaderMm : normalHeaderMm;
+        let pageUsedSecMm = activeHeaderCostMm;
+        const pageItems = [];
+        const startIndex = itemIdx;
+        let pageRowsCount = 0;
+
+        // Add complete rows to page
+        while (itemIdx < sec.items.length) {
+          const rowEndIdx = Math.min(itemIdx + cols, sec.items.length);
+          
+          // Measure the current row
+          let rowHeightMm = 0;
+          for (let i = itemIdx; i < rowEndIdx; i++) {
+            const itemEl = container.querySelector(`[data-measure-item="${secIdx}-${i}"]`);
+            const rectH = itemEl ? itemEl.getBoundingClientRect().height * PX_TO_MM : 20;
+            rowHeightMm = Math.max(rowHeightMm, rectH);
+          }
+          
+          // Add gap: first row has top margin, subsequent rows have gap
+          const rowGapMm = pageRowsCount === 0 ? FIRST_ROW_MARGIN_MM : ROW_GAP_MM;
+          const rowTotalMm = rowGapMm + rowHeightMm;
+
+          // Check if row fits on current page
+          if (currentUsedMm + pageUsedSecMm + rowTotalMm > TARGET_INTERIOR_MM && pageItems.length > 0) {
+            break;
+          }
+
+          // Add row items to page
+          for (let i = itemIdx; i < rowEndIdx; i++) {
+            pageItems.push(sec.items[i]);
+          }
+          pageUsedSecMm += rowTotalMm;
+          pageRowsCount += 1;
+          itemIdx += cols;
+        }
+
+        currentPage.sections.push({
+          ...sec,
+          startIndex,
+          isContinuation,
+          items: pageItems
+        });
+
+        pageUsedSecMm += SEC_GAP_MM;
+        currentUsedMm += pageUsedSecMm;
+
+        if (itemIdx < sec.items.length) {
+          pushNewPage();
+          isContinuation = true;
+        }
+      }
+      return; // Skip to next section
+    }
+
+    // Non-atomic, non-math_vertical sections: item-by-item measurement with margin collapsing
     while (itemIdx < sec.items.length) {
       const headerCostMm = isContinuation ? contHeaderMm : normalHeaderMm;
 
@@ -683,6 +846,40 @@ export function resolveSolvedItem(section, item, idx) {
       };
     }
 
+    case 'word_meaning_only': {
+      const word = item.word || '';
+      const rawAns = item.answer && String(item.answer).trim();
+      const answer = rawAns || '(No answer provided)';
+
+      return {
+        type,
+        itemIndex: idx,
+        question: word,
+        word,
+        answer,
+        displayAnswer: answer,
+        isProvided: Boolean(rawAns),
+        explanation
+      };
+    }
+
+    case 'make_sentence': {
+      const word = item.word || '';
+      const rawAns = item.answer && String(item.answer).trim();
+      const answer = rawAns || '(No answer provided)';
+
+      return {
+        type,
+        itemIndex: idx,
+        question: word,
+        word,
+        answer,
+        displayAnswer: answer,
+        isProvided: Boolean(rawAns),
+        explanation
+      };
+    }
+
     case 'passage_cloze': {
       const passage = item.passage || '';
       const rawAns = item.answer && String(item.answer).trim();
@@ -718,6 +915,26 @@ export function resolveSolvedItem(section, item, idx) {
         correctChoice,
         correctSentence,
         displayAnswer: `✓ [${correctChoice}] ${correctSentence}`,
+        isProvided: Boolean(rawAns),
+        explanation
+      };
+    }
+
+    case 'math_vertical': {
+      const numbers = (item.numbers || []).map(s => s.trim()).filter(Boolean);
+      const operator = item.operator || '';
+      const question = numbers.join(operator ? ` ${operator} ` : ' , ');
+      const rawAns = item.answer && String(item.answer).trim();
+      const answer = rawAns || '(No answer provided)';
+
+      return {
+        type,
+        itemIndex: idx,
+        numbers,
+        operator,
+        question,
+        answer,
+        displayAnswer: answer,
         isProvided: Boolean(rawAns),
         explanation
       };
@@ -777,6 +994,16 @@ export function estimateSolvedItemHeightMm(section, item, idx) {
       baseHeight = mainLines * 4.6 + (sLines ? sLines * 4.2 + 2 : 0) + 4.0;
       break;
     }
+    case 'word_meaning_only': {
+      const mainLines = Math.max(1, Math.ceil(((solved.word || '').length + (solved.answer || '').length + 6) / 80));
+      baseHeight = mainLines * 4.6 + 4.0;
+      break;
+    }
+    case 'make_sentence': {
+      const mainLines = Math.max(1, Math.ceil(((solved.word || '').length + (solved.answer || '').length + 6) / 80));
+      baseHeight = mainLines * 4.6 + 4.0;
+      break;
+    }
     case 'passage_cloze': {
       const pLines = Math.max(1, Math.ceil((solved.passage || '').length / 85));
       const aLines = Math.max(1, Math.ceil(((solved.answer || '').length + 10) / 80));
@@ -787,6 +1014,13 @@ export function estimateSolvedItemHeightMm(section, item, idx) {
       const aLines = Math.max(1, Math.ceil(((solved.questionA || '').length + 8) / 80));
       const bLines = Math.max(1, Math.ceil(((solved.questionB || '').length + 8) / 80));
       baseHeight = 4.5 + aLines * 4.4 + bLines * 4.4 + 4.0;
+      break;
+    }
+    case 'math_vertical': {
+      const numbers = solved.numbers || [];
+      const maxRows = Math.max(1, numbers.length);
+      const answerLen = (solved.answer || '').length;
+      baseHeight = maxRows * 5.2 + answerLen * 0.4 + 10.0;
       break;
     }
     default: {
@@ -1043,6 +1277,28 @@ export function SolvedItemCard({ section, item, idx, startIndex = 0 }) {
         );
       }
 
+      case 'word_meaning_only': {
+        return (
+          <div className="text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded p-2">
+            <div className="flex items-baseline gap-2">
+              <span className="font-bold text-slate-900 shrink-0">{itemNumber}. {solved.word}:</span>
+              <span className="font-medium text-slate-800">{solved.answer}</span>
+            </div>
+          </div>
+        );
+      }
+
+      case 'make_sentence': {
+        return (
+          <div className="text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded p-2">
+            <div className="flex items-baseline gap-2">
+              <span className="font-bold text-slate-900 shrink-0">{itemNumber}. {solved.word}:</span>
+              <span className="font-medium text-slate-800">{solved.answer}</span>
+            </div>
+          </div>
+        );
+      }
+
       case 'passage_cloze': {
         return (
           <div className="text-xs text-slate-900">
@@ -1081,6 +1337,28 @@ export function SolvedItemCard({ section, item, idx, startIndex = 0 }) {
               >
                 <span className="font-bold">{solved.correctChoice === 'B' ? '✓ [B]' : '[ ] B'}</span>
                 <span>{solved.questionB}</span>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      case 'math_vertical': {
+        return (
+          <div className="text-xs text-slate-900">
+            <div className="font-bold text-slate-800 mb-2">{itemNumber}. Vertical Math:</div>
+            <div className="pl-4">
+              <div className="font-mono text-xs" style={{ fontVariantNumeric: 'tabular-nums', letterSpacing: '0.45em', lineHeight: '1.8', fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace", fontSize: '17px', fontWeight: 700 }}>
+                {(solved.numbers || []).map((num, nIdx, arr) => (
+                  <div key={nIdx} className="text-right" style={{ paddingBottom: nIdx === arr.length - 1 ? '4px' : '0' }}>
+                    {nIdx === arr.length - 1 && solved.operator && (
+                      <span className="inline-block mr-2" style={{ fontSize: '17px', fontWeight: 700 }}>{solved.operator}</span>
+                    )}
+                    <span>{num}</span>
+                  </div>
+                ))}
+                <div className="border-t border-slate-900"></div>
+                <div className="text-right font-bold text-indigo-950">{solved.answer}</div>
               </div>
             </div>
           </div>
@@ -1705,6 +1983,57 @@ export function getWorksheetPrintCss(fontStack, options = false) {
       font-size: 11px;
       color: #64748b;
       line-height: 1;
+    }
+    .a4-sheet .vertical-math-grid,
+    .worksheet-measure-harness .vertical-math-grid,
+    .worksheet-measure-container .vertical-math-grid {
+      display: grid;
+      grid-template-columns: repeat(var(--cols-per-row, 3), minmax(0, 1fr));
+      gap: 18px 24px;
+      margin-top: 8px;
+    }
+    .a4-sheet .vertical-math-item,
+    .worksheet-measure-harness .vertical-math-item,
+    .worksheet-measure-container .vertical-math-item {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .a4-sheet .vertical-math-number,
+    .worksheet-measure-harness .vertical-math-number,
+    .worksheet-measure-container .vertical-math-number {
+      display: block;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.45em;
+      font-size: 21px;
+      font-weight: 700;
+      line-height: 1.8;
+      font-family: 'Courier Prime', 'JetBrains Mono', 'Consolas', monospace;
+    }
+    .a4-sheet .vertical-math-operator,
+    .worksheet-measure-harness .vertical-math-operator,
+    .worksheet-measure-container .vertical-math-operator {
+      display: inline-block;
+      padding-right: 10px;
+      margin-right: 4px;
+      text-align: left;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .a4-sheet .vertical-math-answer-box,
+    .worksheet-measure-harness .vertical-math-answer-box,
+    .worksheet-measure-container .vertical-math-answer-box {
+      border-top: 1.5px solid #0f172a;
+      border-bottom: 1.5px solid #0f172a;
+      text-align: right;
+      padding: 9mm 2px 1px 2px;
+      min-height: 10.5mm;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.45em;
+      font-size: 21px;
+      font-weight: 700;
+      line-height: 1.65;
+      font-family: 'Courier Prime', 'JetBrains Mono', 'Consolas', monospace;
     }
     .a4-sheet.answer-key-page,
     .worksheet-measure-harness .answer-key-page,
@@ -2367,9 +2696,76 @@ export function WafiWorksheetBuilder({
             y += 2;
           }
 
+          // 4A. WORD MEANING ONLY
+          if (section.type === 'word_meaning_only') {
+            const c1 = CONTENT_W * 0.38;
+            const c2 = CONTENT_W * 0.62;
+            if (!section.isContinuation) {
+              ctx.fillStyle = '#f1f5f9';
+              ctx.fillRect(MARGIN_LEFT, y - 4.2, CONTENT_W, 7);
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 0.3;
+              ctx.strokeRect(MARGIN_LEFT, y - 4.2, c1, 7);
+              ctx.strokeRect(MARGIN_LEFT + c1, y - 4.2, c2, 7);
+
+              ctx.fillStyle = '#020617';
+              ctx.font = `700 3.8px ${fontStack}`;
+              ctx.fillText(section.col1Header || 'Word', MARGIN_LEFT + 2.5, y + 0.5);
+              ctx.fillText(section.col2Header || 'Meaning', MARGIN_LEFT + c1 + 2.5, y + 0.5);
+              y += 7;
+            }
+
+            section.items.forEach((item, idx) => {
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 0.3;
+              ctx.strokeRect(MARGIN_LEFT, y - 4.2, c1, 9.5);
+              ctx.strokeRect(MARGIN_LEFT + c1, y - 4.2, c2, 9.5);
+
+              ctx.fillStyle = '#020617';
+              ctx.font = `600 3.8px ${fontStack}`;
+              ctx.fillText(`${section.startIndex + idx + 1}. ${item.word || ''}`, MARGIN_LEFT + 2.5, y + 1.2);
+              y += 9.5;
+            });
+            y += 2;
+          }
+
+          // 4B. MAKE SENTENCE
+          if (section.type === 'make_sentence') {
+            const c1 = CONTENT_W * 0.28;
+            const c2 = CONTENT_W * 0.72;
+            if (!section.isContinuation) {
+              ctx.fillStyle = '#f1f5f9';
+              ctx.fillRect(MARGIN_LEFT, y - 4.2, CONTENT_W, 7);
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 0.3;
+              ctx.strokeRect(MARGIN_LEFT, y - 4.2, c1, 7);
+              ctx.strokeRect(MARGIN_LEFT + c1, y - 4.2, c2, 7);
+
+              ctx.fillStyle = '#020617';
+              ctx.font = `700 3.8px ${fontStack}`;
+              ctx.fillText(section.col1Header || 'Word', MARGIN_LEFT + 2.5, y + 0.5);
+              ctx.fillText(section.col2Header || 'Make Sentence', MARGIN_LEFT + c1 + 2.5, y + 0.5);
+              y += 7;
+            }
+
+            section.items.forEach((item, idx) => {
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 0.3;
+              ctx.strokeRect(MARGIN_LEFT, y - 4.2, c1, 10.5);
+              ctx.strokeRect(MARGIN_LEFT + c1, y - 4.2, c2, 10.5);
+
+              ctx.fillStyle = '#020617';
+              ctx.font = `600 3.8px ${fontStack}`;
+              ctx.fillText(`${section.startIndex + idx + 1}. ${item.word || ''}`, MARGIN_LEFT + 2.5, y + 1.2);
+              y += 10.5;
+            });
+            y += 2;
+          }
+
           // 5. SHORT / BROAD Q&A (11mm line height)
           if (section.type === 'short_qa') {
             section.items.forEach((item, idx) => {
+              const ansLabel = section.answerLabel !== undefined ? section.answerLabel : 'Ans:';
               const numStr = `${section.startIndex + idx + 1}.`;
               ctx.fillStyle = '#020617';
               ctx.font = `700 3.9px ${fontStack}`;
@@ -2384,6 +2780,12 @@ export function WafiWorksheetBuilder({
 
               const lineCount = item.lines ?? 3;
               for (let l = 0; l < lineCount; l += 1) {
+                // On first line, if ansLabel is non-empty, draw it
+                if (l === 0 && ansLabel) {
+                  ctx.fillStyle = '#0f172a';
+                  ctx.font = `700 3.8px ${fontStack}`;
+                  ctx.fillText(ansLabel, MARGIN_LEFT + 7.5, y - 1.2);
+                }
                 y += 11;
                 ctx.beginPath();
                 ctx.strokeStyle = '#64748b';
@@ -2566,6 +2968,75 @@ export function WafiWorksheetBuilder({
               }
               y += 3;
             });
+          }
+
+          // 8.5. MATH / VERTICAL (COLUMN)
+          if (section.type === 'math_vertical') {
+            const colsPerRow = Number(section.columnsPerRow) || 3;
+            const colWidth = (CONTENT_W - 8) / colsPerRow;
+            const rowGap = 7.2; // 7.2mm row gap for larger digits
+            const firstRowMargin = 8 * PX_TO_MM; // 8px top margin for first row
+            
+            let rowItemCount = 0;
+            let currentRowY = y;
+
+            section.items.forEach((item, itemIdx) => {
+              const isFirstInRow = itemIdx % colsPerRow === 0;
+              const colIdx = itemIdx % colsPerRow;
+              
+              if (isFirstInRow) {
+                currentRowY = y + rowItemCount * (5.6 + rowGap) + (rowItemCount === 0 ? firstRowMargin : 0);
+              }
+
+              const itemX = MARGIN_LEFT + 2 + colIdx * colWidth;
+              const itemY = currentRowY;
+              const numbers = (item.numbers || []).filter(n => n && n.trim());
+
+              // Item number
+              ctx.fillStyle = '#020617';
+              ctx.font = `600 3.5px ${fontStack}`;
+              ctx.textAlign = 'left';
+              ctx.fillText(`${section.startIndex + itemIdx + 1}.`, itemX, itemY + 1.0);
+
+              // Math stack (right-aligned, with spaced digits)
+              const stackX = itemX + colWidth - 2;
+              ctx.font = `700 5.6px ${fontStack}`;
+              ctx.textAlign = 'right';
+              ctx.fillStyle = '#020617';
+              ctx.letterSpacing = '2.4px'; // Add character spacing for PDF
+              
+              numbers.forEach((num, nIdx, arr) => {
+                const numY = itemY + 2.0 + nIdx * 4.4;
+                if (nIdx === arr.length - 1 && item.operator) {
+                  // Last number with operator on left
+                  ctx.textAlign = 'left';
+                  ctx.font = `700 5.3px ${fontStack}`;
+                  ctx.letterSpacing = '0px';
+                  ctx.fillText(item.operator, stackX - 14, numY);
+                  ctx.font = `700 5.6px ${fontStack}`;
+                  ctx.letterSpacing = '2.4px';
+                  ctx.textAlign = 'right';
+                }
+                ctx.fillText(num, stackX, numY);
+              });
+
+              ctx.letterSpacing = '0px'; // Reset letter spacing
+
+              // Single line after last operand
+              const lineY = itemY + 2.0 + (numbers.length - 1) * 4.4 + 1.0;
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 0.35;
+              ctx.beginPath();
+              ctx.moveTo(stackX - 20, lineY);
+              ctx.lineTo(stackX, lineY);
+              ctx.stroke();
+
+              if ((itemIdx + 1) % colsPerRow === 0 || itemIdx === section.items.length - 1) {
+                rowItemCount++;
+              }
+            });
+
+            y += rowItemCount * (5.6 + rowGap) + firstRowMargin + 8;
           }
 
           // 9. TICK SENTENCE
@@ -2921,6 +3392,60 @@ export function WafiWorksheetBuilder({
               break;
             }
 
+            case 'math_vertical': {
+              const numbers = solved.numbers || [];
+              const maxRows = Math.max(1, numbers.length);
+              const answerLen = (solved.answer || '').length;
+              blockH = maxRows * 5.2 + answerLen * 0.4 + 10.0;
+              if (!isDryRun) {
+                // Item number
+                cCtx.fillStyle = '#020617';
+                cCtx.font = `700 3.8px ${fontStack}`;
+                cCtx.textAlign = 'left';
+                cCtx.fillText(`${startNum}.`, MARGIN_LEFT, curY + 1.5);
+
+                // Math stack (right-aligned, with spaced digits)
+                const stackX = MARGIN_LEFT + 20;
+                cCtx.font = `600 4.6px ${fontStack}`;
+                cCtx.textAlign = 'right';
+                cCtx.fillStyle = '#020617';
+                cCtx.letterSpacing = '2.4px'; // Add character spacing for column alignment
+                
+                numbers.forEach((num, nIdx, arr) => {
+                  const numY = curY + 2.0 + nIdx * 5.2;
+                  if (nIdx === arr.length - 1 && solved.operator) {
+                    // Last number with operator on left
+                    cCtx.textAlign = 'left';
+                    cCtx.font = `600 4.5px ${fontStack}`;
+                    cCtx.letterSpacing = '0px';
+                    cCtx.fillText(solved.operator, stackX - 14, numY);
+                    cCtx.font = `600 4.6px ${fontStack}`;
+                    cCtx.letterSpacing = '2.4px';
+                    cCtx.textAlign = 'right';
+                  }
+                  cCtx.fillText(num, stackX, numY);
+                });
+
+                cCtx.letterSpacing = '0px'; // Reset letter spacing
+
+                // Single line after last operand
+                const lineY = curY + 2.0 + (numbers.length - 1) * 5.2 + 1.5 + 0.9; // 0.9mm padding after last number
+                cCtx.strokeStyle = '#0f172a';
+                cCtx.lineWidth = 0.35;
+                cCtx.beginPath();
+                cCtx.moveTo(stackX - 20, lineY);
+                cCtx.lineTo(stackX, lineY);
+                cCtx.stroke();
+
+                // Blank writing space (9mm below line)
+                const blankSpaceBottom = lineY + 9;
+
+                lastContentBaseline = blankSpaceBottom;
+                cCtx.textAlign = 'left';
+              }
+              break;
+            }
+
             default: {
               const qText = `${startNum}. ${solved.question}`;
               const qLines = wrapTextLines(cCtx, qText, CONTENT_W - 4);
@@ -3166,10 +3691,16 @@ export function WafiWorksheetBuilder({
             ? { id: newId, left: 'Left item', right: 'Right item', answer: '1 - a' }
             : s.type === 'word_meaning'
             ? { id: newId, word: 'word', meaning: 'definition', sentence: 'example' }
+            : s.type === 'word_meaning_only'
+            ? { id: newId, word: 'word', answer: '', explanation: '' }
+            : s.type === 'make_sentence'
+            ? { id: newId, word: 'word', answer: '', explanation: '' }
             : s.type === 'mcq'
             ? { id: newId, prompt: 'Question?', options: ['Option A', 'Option B'], answer: 'a' }
             : s.type === 'math_box'
             ? { id: newId, prompt: 'Problem:', boxHeight: 26, answer: '' }
+            : s.type === 'math_vertical'
+            ? { id: newId, numbers: ['53,426', '4,28,327'], operator: '+', answer: '' }
             : s.type === 'passage_cloze'
             ? { id: newId, passage: 'The men worked ( patient / patiently ) under the hot sun. They were very ___________.', answer: 'patiently' }
             : s.type === 'tick_sentence'
@@ -3217,6 +3748,41 @@ export function WafiWorksheetBuilder({
       } else if (section.type === 'word_meaning') {
         const parts = line.split('|');
         return { id, word: parts[0]?.trim() || '', meaning: parts[1]?.trim() || '', sentence: '' };
+      } else if (section.type === 'word_meaning_only') {
+        const parts = line.split('|');
+        return { id, word: parts[0]?.trim() || '', answer: parts[1]?.trim() || '', explanation: '' };
+      } else if (section.type === 'make_sentence') {
+        const parts = line.split('|');
+        return { id, word: parts[0]?.trim() || '', answer: parts[1]?.trim() || '', explanation: '' };
+      } else if (section.type === 'math_vertical') {
+        // Parse: "53,426 + 4,28,327" or "53426 | 428327 | +"
+        let numbers = [];
+        let operator = '';
+        
+        // Try pipe-separated format first: "53426 | 428327 | +"
+        if (line.includes('|')) {
+          const parts = line.split('|').map(p => p.trim());
+          operator = parts[parts.length - 1] || '';
+          numbers = parts.slice(0, -1);
+          if (['+', '-', '×', 'x', '*'].includes(operator)) {
+            operator = operator === 'x' || operator === '*' ? '×' : operator;
+          } else {
+            // No operator found, treat last part as number
+            numbers = parts;
+            operator = '';
+          }
+        } else {
+          // Try space-separated with operator: "53,426 + 4,28,327"
+          const match = line.match(/^(.*?)\s*([\+\-×x\*])\s*(.*)$/);
+          if (match) {
+            numbers = [match[1].trim(), match[3].trim()].filter(Boolean);
+            operator = match[2] === 'x' || match[2] === '*' ? '×' : match[2];
+          } else {
+            numbers = [line];
+            operator = '';
+          }
+        }
+        return { id, numbers: numbers.filter(Boolean), operator, answer: '' };
       } else if (section.type === 'passage_cloze') {
         return { id, passage: line, answer: '' };
       } else if (section.type === 'tick_sentence') {
@@ -3530,7 +4096,7 @@ export function WafiWorksheetBuilder({
     <div className="flex h-screen flex-col bg-gradient-to-br from-slate-50 to-slate-100 font-sans">
       {/* CONSOLIDATED HEADER */}
       <div className="border-b border-slate-200 bg-white shadow-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 gap-3">
+        <div className="flex w-full items-center justify-between px-3 sm:px-4 py-2.5 gap-2">
           <div className="flex items-center gap-3 min-w-0">
             {/* Back Button */}
             {onBack && (
@@ -3545,22 +4111,22 @@ export function WafiWorksheetBuilder({
             )}
             {/* Title with Book Icon */}
             <BookMarked className="h-6 w-6 text-indigo-600 shrink-0" />
-            <h1 className="text-lg sm:text-2xl font-bold text-slate-900 truncate">Wafi Worksheet Builder</h1>
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 shrink-0 whitespace-nowrap">Wafi Worksheet Builder</h1>
             {/* Editing Status Badge */}
             {activeSavedSheet && (
-              <span className="hidden xl:inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 truncate max-w-xs">
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 truncate max-w-[260px] lg:max-w-[360px] xl:max-w-[460px]" title={worksheet.header.chapter}>
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 Editing: {worksheet.header.chapter || 'Worksheet'}
               </span>
             )}
             {/* Sync Status Badge */}
             {isLoading ? (
-              <div className="hidden md:flex items-center gap-1 px-2 py-1 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-xs font-medium shrink-0">
+              <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-[11px] font-medium shrink-0 whitespace-nowrap">
                 <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
                 <span>Syncing...</span>
               </div>
             ) : isAdmin ? (
-              <div className="hidden md:flex items-center gap-1 px-2 py-1 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-xs font-medium shrink-0">
+              <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-[11px] font-medium shrink-0 whitespace-nowrap">
                 {isOnline ? (
                   <>
                     <Cloud className="w-3 h-3" />
@@ -3574,13 +4140,46 @@ export function WafiWorksheetBuilder({
                 )}
               </div>
             ) : (
-              <div className="hidden md:flex items-center gap-1 px-2 py-1 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-xs font-medium shrink-0">
+              <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium shrink-0 whitespace-nowrap">
                 <Eye className="w-3 h-3" />
                 <span>Read-Only</span>
               </div>
             )}
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* SAVE ACTIONS (Admin Only) */}
+            {isAdmin && (
+              <>
+                {activeSavedSheet ? (
+                  <button
+                    onClick={handleUpdateSaved}
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-white hover:bg-indigo-700 shadow-xs transition-colors"
+                    title="Overwrite and update the existing saved worksheet"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Update Saved</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleSaveAsNew}
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-white hover:bg-indigo-700 shadow-xs transition-colors"
+                    title="Save to Saved Sheets"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Save</span>
+                  </button>
+                )}
+                <button
+                  onClick={handleSaveAsNew}
+                  className="hidden xl:flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-400 shadow-2xs transition-colors"
+                  title="Save as a brand-new copy"
+                >
+                  <Copy className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Save as New</span>
+                </button>
+              </>
+            )}
+            
             {/* SAVED SHEETS BUTTON */}
             <button
               onClick={() => setIsSavedDrawerOpen(true)}
@@ -3685,64 +4284,6 @@ export function WafiWorksheetBuilder({
               mobileView !== 'studio' ? 'hidden' : ''
             }`}
           >
-          {/* ACTIVE EDITING BANNER & SAVE ACTIONS */}
-          {activeSavedSheet ? (
-            <div className="mb-5 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50/90 via-white to-purple-50/60 p-3.5 shadow-2xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-xs shrink-0">
-                    <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
-                    Editing:
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700">
-                      {worksheet.header.subject || 'Worksheet'}
-                    </p>
-                    <p className="text-sm font-bold text-slate-900 truncate" title={worksheet.header.chapter}>
-                      {worksheet.header.chapter || 'Untitled Worksheet'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={handleUpdateSaved}
-                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 shadow-xs transition-colors"
-                    title="Overwrite and update the existing saved worksheet"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    <span>Update Saved</span>
-                  </button>
-                  <button
-                    onClick={handleSaveAsNew}
-                    className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-400 shadow-2xs transition-colors"
-                    title="Save as a brand-new copy"
-                  >
-                    <Copy className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Save as New</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex items-center rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 shrink-0">
-                  Unsaved Sheet
-                </span>
-                <p className="text-sm font-bold text-slate-800 truncate">
-                  {worksheet.header.chapter || 'Untitled Worksheet'}
-                </p>
-              </div>
-              <button
-                onClick={handleSaveAsNew}
-                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 shadow-xs transition-colors shrink-0"
-              >
-                <Save className="h-3.5 w-3.5" />
-                <span>Save to Saved Sheets</span>
-              </button>
-            </div>
-          )}
           {showHeaderSettings && (
             <div className="mb-6 rounded-lg border border-indigo-200 bg-indigo-50/70 p-4">
               <h3 className="mb-3 font-bold text-slate-900">Header Settings</h3>
@@ -3877,6 +4418,50 @@ export function WafiWorksheetBuilder({
                           className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
                         />
                       </div>
+                      {section.type === 'short_qa' && (
+                        <div className="flex items-center gap-2 mt-4">
+                          <label className="text-xs font-semibold text-slate-600">Answer Label:</label>
+                          <div className="flex gap-1">
+                            {[
+                              { value: 'Ans:', label: 'Ans:' },
+                              { value: 'উত্তর:', label: 'উত্তর:' },
+                              { value: '', label: 'None' }
+                            ].map(opt => (
+                              <button
+                                key={opt.value}
+                                onClick={() => updateSection(section.id, { answerLabel: opt.value })}
+                                className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                                  (section.answerLabel !== undefined ? section.answerLabel : 'Ans:') === opt.value
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {section.type === 'math_vertical' && (
+                        <div className="flex items-center gap-2 mt-4">
+                          <label className="text-xs font-semibold text-slate-600">Grid Cols:</label>
+                          <div className="flex gap-1">
+                            {[2, 3].map(cols => (
+                              <button
+                                key={cols}
+                                onClick={() => updateSection(section.id, { columnsPerRow: cols })}
+                                className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                                  (section.columnsPerRow || 3) === cols
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {cols}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <button
                         onClick={() => deleteSection(section.id)}
                         className="rounded-lg border border-red-200 p-2 text-red-600 hover:bg-red-50 mt-4 transition-colors"
@@ -3885,6 +4470,48 @@ export function WafiWorksheetBuilder({
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
+
+                    {/* Column Header Editor for word_meaning_only and make_sentence */}
+                    {(section.type === 'word_meaning_only' || section.type === 'make_sentence') && (
+                      <div className="mb-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                        <div className="flex items-end gap-3">
+                          <div className="flex-1">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">Column 1 Header</label>
+                            <input
+                              type="text"
+                              value={section.col1Header ?? 'Word'}
+                              onChange={(e) => updateSection(section.id, { col1Header: e.target.value })}
+                              className="w-full rounded border border-blue-300 px-2 py-1.5 text-sm text-slate-900 bg-white focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex-1">
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">Column 2 Header</label>
+                            <input
+                              type="text"
+                              value={section.col2Header ?? (section.type === 'word_meaning_only' ? 'Meaning' : 'Make Sentence')}
+                              onChange={(e) => updateSection(section.id, { col2Header: e.target.value })}
+                              className="w-full rounded border border-blue-300 px-2 py-1.5 text-sm text-slate-900 bg-white focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex gap-1">
+                            <button
+                              onClick={() => updateSection(section.id, { col1Header: 'Word', col2Header: section.type === 'word_meaning_only' ? 'Meaning' : 'Make Sentence' })}
+                              className="rounded px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors"
+                              title="Reset to English"
+                            >
+                              EN
+                            </button>
+                            <button
+                              onClick={() => updateSection(section.id, { col1Header: 'শব্দ', col2Header: section.type === 'word_meaning_only' ? 'অর্থ' : 'বাক্য রচনা' })}
+                              className="rounded px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors"
+                              title="Apply Bengali preset"
+                            >
+                              বাংলা
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {section.items.map((item, idx) => (
                       <div key={item.id} className="mb-4 rounded-lg bg-slate-50 p-3 text-sm">
@@ -3939,6 +4566,30 @@ export function WafiWorksheetBuilder({
                               placeholder="Example sentence..."
                               value={item.sentence || ''}
                               onChange={(e) => updateItem(section.id, item.id, { sentence: e.target.value })}
+                              className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
+                          </>
+                        )}
+
+                        {section.type === 'word_meaning_only' && (
+                          <>
+                            <input
+                              type="text"
+                              placeholder="Word..."
+                              value={item.word || ''}
+                              onChange={(e) => updateItem(section.id, item.id, { word: e.target.value })}
+                              className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
+                          </>
+                        )}
+
+                        {section.type === 'make_sentence' && (
+                          <>
+                            <input
+                              type="text"
+                              placeholder="Word..."
+                              value={item.word || ''}
+                              onChange={(e) => updateItem(section.id, item.id, { word: e.target.value })}
                               className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs"
                             />
                           </>
@@ -4052,6 +4703,39 @@ export function WafiWorksheetBuilder({
                           </>
                         )}
 
+                        {section.type === 'math_vertical' && (
+                          <>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Numbers (one per line, top to bottom)
+                              </label>
+                              <textarea
+                                placeholder="53,426&#10;4,28,327"
+                                value={(item.numbers || []).join('\n')}
+                                onChange={(e) => {
+                                  const lines = e.target.value.split('\n');
+                                  updateItem(section.id, item.id, { numbers: lines });
+                                }}
+                                className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono"
+                                rows={3}
+                              />
+                            </div>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Operator</label>
+                              <select
+                                value={item.operator || '+'}
+                                onChange={(e) => updateItem(section.id, item.id, { operator: e.target.value })}
+                                className="mb-2 block w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                              >
+                                <option value="">None</option>
+                                <option value="+">+</option>
+                                <option value="-">-</option>
+                                <option value="×">×</option>
+                              </select>
+                            </div>
+                          </>
+                        )}
+
                         {section.type === 'passage_cloze' && (
                           <div className="space-y-2 mb-2">
                             <div>
@@ -4152,7 +4836,7 @@ export function WafiWorksheetBuilder({
                           </div>
                         )}
 
-                        {!['matching', 'word_meaning', 'mcq', 'math_box', 'passage_cloze', 'tick_sentence'].includes(section.type) && (
+                        {!['matching', 'word_meaning', 'word_meaning_only', 'make_sentence', 'mcq', 'math_box', 'passage_cloze', 'tick_sentence', 'math_vertical'].includes(section.type) && (
                           <textarea
                             id={section.type === 'fill_blanks' ? `prompt-fb-${item.id}` : undefined}
                             placeholder={
@@ -4696,20 +5380,111 @@ export function WafiWorksheetBuilder({
                     </div>
                   )}
 
+                  {/* 4A. Word Meaning Only */}
+                  {section.type === 'word_meaning_only' && (
+                    <div data-measure-atomic={secIdx} className="text-[15.5px]" style={{ display: 'grid', gridTemplateColumns: '38% 62%', gap: 0, marginTop: '8px' }}>
+                      {!section.isContinuation && (
+                        <>
+                          <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px', borderRight: '1px solid #cbd5e1' }}>{section.col1Header || 'Word'}</div>
+                          <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px' }}>{section.col2Header || 'Meaning'}</div>
+                        </>
+                      )}
+                      {(section.items || []).map((item, idx) => (
+                        <React.Fragment key={item.id || idx}>
+                          <div
+                            style={{
+                              border: '1px solid #cbd5e1',
+                              borderTop: 'none',
+                              minHeight: '9.5mm',
+                              padding: '6px 10px',
+                              borderRight: '1px solid #cbd5e1',
+                              fontWeight: 600,
+                              display: 'flex',
+                              alignItems: 'center'
+                            }}
+                          >
+                            {idx + 1}. {item.word}
+                          </div>
+                          <div
+                            style={{
+                              border: '1px solid #cbd5e1',
+                              borderTop: 'none',
+                              minHeight: '9.5mm',
+                              padding: '6px 10px',
+                              display: 'flex',
+                              alignItems: 'center'
+                            }}
+                          />
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 4B. Make Sentence */}
+                  {section.type === 'make_sentence' && (
+                    <div data-measure-atomic={secIdx} className="text-[15.5px]" style={{ display: 'grid', gridTemplateColumns: '28% 72%', gap: 0, marginTop: '8px' }}>
+                      {!section.isContinuation && (
+                        <>
+                          <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px', borderRight: '1px solid #cbd5e1' }}>{section.col1Header || 'Word'}</div>
+                          <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px' }}>{section.col2Header || 'Make Sentence'}</div>
+                        </>
+                      )}
+                      {(section.items || []).map((item, idx) => (
+                        <React.Fragment key={item.id || idx}>
+                          <div
+                            style={{
+                              border: '1px solid #cbd5e1',
+                              borderTop: 'none',
+                              minHeight: '10.5mm',
+                              padding: '6px 10px',
+                              borderRight: '1px solid #cbd5e1',
+                              fontWeight: 600,
+                              display: 'flex',
+                              alignItems: 'center'
+                            }}
+                          >
+                            {idx + 1}. {item.word}
+                          </div>
+                          <div
+                            style={{
+                              border: '1px solid #cbd5e1',
+                              borderTop: 'none',
+                              minHeight: '10.5mm',
+                              padding: '6px 10px',
+                              display: 'flex',
+                              alignItems: 'center'
+                            }}
+                          />
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+
                   {/* 5. Short / Broad Q&A */}
                   {section.type === 'short_qa' && (
                     <ol className="space-y-3 text-[16px]">
-                      {(section.items || []).map((item, idx) => (
-                        <li key={item.id || idx} data-measure-item={`${secIdx}-${idx}`}>
-                          <div className="flex items-baseline gap-3 mb-2">
-                            <span className="font-bold">{idx + 1}.</span>
-                            <span>{item.prompt}</span>
-                          </div>
-                          {Array.from({ length: item.lines || 3 }).map((_, lIdx) => (
-                            <div key={lIdx} className="h-[11mm] border-b border-slate-400 mb-1"></div>
-                          ))}
-                        </li>
-                      ))}
+                      {(section.items || []).map((item, idx) => {
+                        const ansLabel = section.answerLabel !== undefined ? section.answerLabel : 'Ans:';
+                        return (
+                          <li key={item.id || idx} data-measure-item={`${secIdx}-${idx}`}>
+                            <div className="flex items-baseline gap-3 mb-2">
+                              <span className="font-bold">{idx + 1}.</span>
+                              <span>{item.prompt}</span>
+                            </div>
+                            {Array.from({ length: item.lines || 3 }).map((_, lIdx) => (
+                              <div key={lIdx} className={lIdx === 0 && ansLabel ? "flex items-end gap-2 mb-1" : "h-[11mm] border-b border-slate-400 mb-1"}>
+                                {lIdx === 0 && ansLabel && (
+                                  <>
+                                    <span className="font-bold text-[15px] text-slate-900 pb-[2px]" style={{ lineHeight: 1.2 }}>{ansLabel}</span>
+                                    <div className="flex-1 border-b border-slate-400 h-[11mm]"></div>
+                                  </>
+                                )}
+                                {!(lIdx === 0 && ansLabel) && <></>}
+                              </div>
+                            ))}
+                          </li>
+                        );
+                      })}
                     </ol>
                   )}
 
@@ -4901,6 +5676,61 @@ export function WafiWorksheetBuilder({
                     </ol>
                   )}
 
+                  {/* 7.5. Vertical Math (Column) – MEASUREMENT HARNESS */}
+                  {section.type === 'math_vertical' && (
+                    <div 
+                      className="vertical-math-grid"
+                      style={{ 
+                        display: 'grid',
+                        gridTemplateColumns: `repeat(${section.columnsPerRow || 3}, minmax(0, 1fr))`,
+                        gap: '14px 20px',
+                        marginTop: '8px'
+                      }}
+                    >
+                      {(section.items || []).map((item, idx) => {
+                        const numbers = (item.numbers || []).filter(n => n && n.trim());
+                        return (
+                          <div 
+                            key={item.id || idx} 
+                            className="vertical-math-item"
+                            data-measure-item={`${secIdx}-${idx}`}
+                            style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}
+                          >
+                            <span style={{ fontSize: '14px', fontWeight: 'bold', marginTop: '3.5mm', minWidth: '16px' }}>
+                              {idx + 1}.
+                            </span>
+                            <div style={{ flex: 1 }}>
+                              <div 
+                                style={{
+                                  fontVariantNumeric: 'tabular-nums',
+                                  letterSpacing: '0.45em',
+                                  fontSize: '21px',
+                                  fontWeight: 700,
+                                  fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace",
+                                  marginTop: '3.5mm',
+                                  lineHeight: '1.8'
+                                }}
+                              >
+                                {numbers.map((num, nIdx, arr) => (
+                                  <div key={nIdx} style={{ textAlign: 'right', paddingBottom: nIdx === arr.length - 1 ? '4px' : '0' }}>
+                                    {nIdx === arr.length - 1 && item.operator && (
+                                      <span style={{ display: 'inline-block', paddingRight: '12px', marginRight: '4px', textAlign: 'left', fontSize: '20px', fontWeight: 700 }}>
+                                        {item.operator}
+                                      </span>
+                                    )}
+                                    <span>{num}</span>
+                                  </div>
+                                ))}
+                              </div>
+                              <div style={{ borderTop: '1.5px solid #0f172a' }}></div>
+                              <div style={{ height: '9mm' }}></div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {/* Section gap marker */}
                   <div data-measure-section-gap={secIdx} style={{ height: '18px', margin: 0, padding: 0 }} />
                 </section>
@@ -5087,20 +5917,113 @@ export function WafiWorksheetBuilder({
                           </div>
                         )}
 
+                        {/* 4A. Word Meaning Only */}
+                        {section.type === 'word_meaning_only' && (
+                          <div className="text-[15.5px]" style={{ display: 'grid', gridTemplateColumns: '38% 62%', gap: 0, marginTop: '8px' }}>
+                            {!section.isContinuation && (
+                              <>
+                                <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px', borderRight: '1px solid #cbd5e1' }}>{section.col1Header || 'Word'}</div>
+                                <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px' }}>{section.col2Header || 'Meaning'}</div>
+                              </>
+                            )}
+                            {section.items.map((item, idx) => (
+                              <React.Fragment key={item.id}>
+                                <div
+                                  data-measure-item={`${worksheet.sections.indexOf(section)}-${idx}`}
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    borderTop: 'none',
+                                    minHeight: '9.5mm',
+                                    padding: '6px 10px',
+                                    borderRight: '1px solid #cbd5e1',
+                                    fontWeight: 600,
+                                    display: 'flex',
+                                    alignItems: 'center'
+                                  }}
+                                >
+                                  {section.startIndex + idx + 1}. {item.word}
+                                </div>
+                                <div
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    borderTop: 'none',
+                                    minHeight: '9.5mm',
+                                    padding: '6px 10px',
+                                    display: 'flex',
+                                    alignItems: 'center'
+                                  }}
+                                />
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* 4B. Make Sentence */}
+                        {section.type === 'make_sentence' && (
+                          <div className="text-[15.5px]" style={{ display: 'grid', gridTemplateColumns: '28% 72%', gap: 0, marginTop: '8px' }}>
+                            {!section.isContinuation && (
+                              <>
+                                <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px', borderRight: '1px solid #cbd5e1' }}>{section.col1Header || 'Word'}</div>
+                                <div style={{ background: '#f1f5f9', fontWeight: 700, border: '1px solid #cbd5e1', padding: '6px 10px' }}>{section.col2Header || 'Make Sentence'}</div>
+                              </>
+                            )}
+                            {section.items.map((item, idx) => (
+                              <React.Fragment key={item.id}>
+                                <div
+                                  data-measure-item={`${worksheet.sections.indexOf(section)}-${idx}`}
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    borderTop: 'none',
+                                    minHeight: '10.5mm',
+                                    padding: '6px 10px',
+                                    borderRight: '1px solid #cbd5e1',
+                                    fontWeight: 600,
+                                    display: 'flex',
+                                    alignItems: 'center'
+                                  }}
+                                >
+                                  {section.startIndex + idx + 1}. {item.word}
+                                </div>
+                                <div
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    borderTop: 'none',
+                                    minHeight: '10.5mm',
+                                    padding: '6px 10px',
+                                    display: 'flex',
+                                    alignItems: 'center'
+                                  }}
+                                />
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
+
                         {/* 5. Short / Broad Q&A */}
                         {section.type === 'short_qa' && (
                           <ol className="space-y-3 text-[16px]">
-                            {section.items.map((item, idx) => (
-                              <li key={item.id}>
-                                <div className="flex items-baseline gap-3 mb-2">
-                                  <span className="font-bold">{section.startIndex + idx + 1}.</span>
-                                  <span>{item.prompt}</span>
-                                </div>
-                                {Array.from({ length: item.lines || 3 }).map((_, lIdx) => (
-                                  <div key={lIdx} className="h-[11mm] border-b border-slate-400 mb-1"></div>
-                                ))}
-                              </li>
-                            ))}
+                            {section.items.map((item, idx) => {
+                              const ansLabel = section.answerLabel !== undefined ? section.answerLabel : 'Ans:';
+                              return (
+                                <li key={item.id}>
+                                  <div className="flex items-baseline gap-3 mb-2">
+                                    <span className="font-bold">{section.startIndex + idx + 1}.</span>
+                                    <span>{item.prompt}</span>
+                                  </div>
+                                  {Array.from({ length: item.lines || 3 }).map((_, lIdx) => (
+                                    <div key={lIdx} className={lIdx === 0 && ansLabel ? "flex items-end gap-2 mb-1" : "h-[11mm] border-b border-slate-400 mb-1"}>
+                                      {lIdx === 0 && ansLabel && (
+                                        <>
+                                          <span className="font-bold text-[15px] text-slate-900 pb-[2px]" style={{ lineHeight: 1.2 }}>{ansLabel}</span>
+                                          <div className="flex-1 border-b border-slate-400 h-[11mm]"></div>
+                                        </>
+                                      )}
+                                      {!(lIdx === 0 && ansLabel) && <></>}
+                                    </div>
+                                  ))}
+                                </li>
+                              );
+                            })}
                           </ol>
                         )}
 
@@ -5146,6 +6069,63 @@ export function WafiWorksheetBuilder({
                               </li>
                             ))}
                           </ol>
+                        )}
+
+                        {/* 7.5 Vertical Math (Column) */}
+                        {section.type === 'math_vertical' && (
+                          <div 
+                            className="vertical-math-grid"
+                            style={{ 
+                              display: 'grid',
+                              gridTemplateColumns: `repeat(${section.columnsPerRow || 3}, minmax(0, 1fr))`,
+                              gap: '14px 20px',
+                              marginTop: '8px'
+                            }}
+                            data-measure-item={`${worksheet.sections.indexOf(section)}-grid`}
+                          >
+                            {section.items.map((item, idx) => {
+                              const numbers = (item.numbers || []).filter(n => n && n.trim());
+                              return (
+                                <div 
+                                  key={item.id} 
+                                  className="vertical-math-item"
+                                  data-measure-item={`${worksheet.sections.indexOf(section)}-${idx}`}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                                    <span style={{ fontSize: '14px', fontWeight: 'bold', marginTop: '3.5mm', minWidth: '16px' }}>
+                                      {section.startIndex + idx + 1}.
+                                    </span>
+                                    <div style={{ flex: 1 }}>
+                                      <div 
+                                        style={{
+                                          fontVariantNumeric: 'tabular-nums',
+                                          letterSpacing: '0.45em',
+                                          fontSize: '21px',
+                                          fontWeight: 700,
+                                          fontFamily: "'Courier Prime', 'JetBrains Mono', 'Consolas', monospace",
+                                          marginTop: '3.5mm',
+                                          lineHeight: '1.8'
+                                        }}
+                                      >
+                                        {numbers.map((num, nIdx, arr) => (
+                                          <div key={nIdx} style={{ textAlign: 'right', paddingBottom: nIdx === arr.length - 1 ? '4px' : '0' }}>
+                                            {nIdx === arr.length - 1 && item.operator && (
+                                              <span style={{ display: 'inline-block', paddingRight: '12px', marginRight: '4px', textAlign: 'left', fontSize: '20px', fontWeight: 700 }}>
+                                                {item.operator}
+                                              </span>
+                                            )}
+                                            <span>{num}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                      <div style={{ borderTop: '1.5px solid #0f172a' }}></div>
+                                      <div style={{ height: '9mm' }}></div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         )}
 
                         {/* 8. Passage / Cloze */}
@@ -5504,6 +6484,10 @@ export function WafiWorksheetBuilder({
                   ? 'One pair per line (format: "A | B")'
                   : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'word_meaning'
                   ? 'One word per line (format: "Word | Meaning")'
+                  : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'word_meaning_only'
+                  ? 'One word per line (or "Word | Answer")'
+                  : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'make_sentence'
+                  ? 'One word per line (or "Word | Example sentence")'
                   : 'One item per line'}
               </p>
             </div>
