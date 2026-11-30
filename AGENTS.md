@@ -1,10 +1,22 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
+# Wafi Learning Buddy
+
+This is a standalone TanStack Start + React project using Vite for bundling and Nitro for server-side rendering.
+
+## Project Setup
+
+Built with:
+- **Frontend**: React 19 + TanStack Router
+- **Build**: Vite + TanStack Start
+- **Server**: Nitro (SSR)
+- **Styling**: Tailwind CSS v4
+- **UI Components**: Radix UI
+- **State Management**: React Query + Custom Context
+
+## Development
+
+```bash
+npm run dev      # Start dev server
+npm run build    # Production build
+npm run lint     # Run ESLint
+npm run format   # Format with Prettier
+```
