@@ -2168,12 +2168,16 @@ export function WafiWorksheetBuilder({
   const [bulkModalSectionId, setBulkModalSectionId] = useState(null);
   const [bulkText, setBulkText] = useState('');
 
+  // Add Section Popover state
+  const [isAddSectionOpen, setIsAddSectionOpen] = useState(false);
+
   const importFileRef = useRef(null);
   const backupFileInputRef = useRef(null);
   const printAreaRef = useRef(null);
   const measureContainerRef = useRef(null);
   const answerKeySheetRef = useRef(null);
   const answerKeyMeasureRef = useRef(null);
+  const addSectionMenuRef = useRef(null);
 
   const fontStack =
     paperFontStyle === 'serif'
@@ -2241,11 +2245,26 @@ export function WafiWorksheetBuilder({
           setDeleteConfirmId(null);
         }
         if (bulkModalSectionId) setBulkModalSectionId(null);
+        if (isAddSectionOpen) setIsAddSectionOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSavedDrawerOpen, bulkModalSectionId]);
+  }, [isSavedDrawerOpen, bulkModalSectionId, isAddSectionOpen]);
+
+  // Handle outside click for Add Section popover
+  useEffect(() => {
+    const handleMouseDown = (e) => {
+      if (addSectionMenuRef.current && !addSectionMenuRef.current.contains(e.target)) {
+        setIsAddSectionOpen(false);
+      }
+    };
+
+    if (isAddSectionOpen) {
+      document.addEventListener('mousedown', handleMouseDown);
+      return () => document.removeEventListener('mousedown', handleMouseDown);
+    }
+  }, [isAddSectionOpen]);
 
   // --- Add a new Section ---
   const addSection = (typeId) => {
@@ -4351,26 +4370,98 @@ export function WafiWorksheetBuilder({
             </div>
           )}
 
-          {/* ADD SECTION BUTTONS */}
-          <div className="mb-4">
-            <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
-              Add New Section
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {SECTION_TYPES.map((st) => {
-                const IconComp = st.icon;
-                return (
-                  <button
-                    key={st.id}
-                    onClick={() => addSection(st.id)}
-                    className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-indigo-500 hover:text-indigo-600 transition-colors shadow-2xs"
-                  >
-                    <IconComp className="h-3.5 w-3.5 text-indigo-500" />
-                    <span>+ {st.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+          {/* ADD SECTION BUTTON WITH CATEGORIZED POPOVER */}
+          <div className="mb-4 relative" ref={addSectionMenuRef}>
+            <button
+              onClick={() => setIsAddSectionOpen(!isAddSectionOpen)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Section</span>
+            </button>
+
+            {/* Categorized Popover Menu */}
+            {isAddSectionOpen && (
+              <div className="absolute top-full left-0 mt-2 w-[340px] sm:w-[400px] bg-white rounded-xl border border-slate-200 shadow-xl p-3 z-40">
+                {/* General Category */}
+                <div className="mb-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    General
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {['short_qa', 'fill_blanks', 'true_false', 'matching', 'mcq'].map((typeId) => {
+                      const type = SECTION_TYPES.find((t) => t.id === typeId);
+                      const Icon = type?.icon;
+                      return (
+                        <button
+                          key={typeId}
+                          onClick={() => {
+                            addSection(typeId);
+                            setIsAddSectionOpen(false);
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 transition-colors"
+                        >
+                          {Icon && <Icon className="h-3.5 w-3.5 text-indigo-600" />}
+                          <span className="truncate">{type?.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Language & Vocab Category */}
+                <div className="mb-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Language & Vocab
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {['word_meaning_only', 'make_sentence', 'passage_cloze', 'tick_sentence'].map((typeId) => {
+                      const type = SECTION_TYPES.find((t) => t.id === typeId);
+                      const Icon = type?.icon;
+                      return (
+                        <button
+                          key={typeId}
+                          onClick={() => {
+                            addSection(typeId);
+                            setIsAddSectionOpen(false);
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 transition-colors"
+                        >
+                          {Icon && <Icon className="h-3.5 w-3.5 text-indigo-600" />}
+                          <span className="truncate">{type?.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Mathematics Category */}
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Mathematics
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {['math_vertical', 'math_box'].map((typeId) => {
+                      const type = SECTION_TYPES.find((t) => t.id === typeId);
+                      const Icon = type?.icon;
+                      return (
+                        <button
+                          key={typeId}
+                          onClick={() => {
+                            addSection(typeId);
+                            setIsAddSectionOpen(false);
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 transition-colors"
+                        >
+                          {Icon && <Icon className="h-3.5 w-3.5 text-indigo-600" />}
+                          <span className="truncate">{type?.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* SECTION EDITOR TABS */}
