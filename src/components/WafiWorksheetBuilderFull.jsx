@@ -178,8 +178,12 @@ export function estimateItemHeightMm(sectionType, item) {
       return wrappedTextLines * 8.2 + 3.8;
     case 'true_false':
       return wrappedTextLines * 5.0 + 4.2;
-    case 'short_qa':
-      return wrappedTextLines * 5.8 + (Number(item.lines) || 3) * 10.5 + 4.2;
+    case 'short_qa': {
+      // Account for explicit \n newlines in prompt plus wrapped text
+      const explicitLines = (item.prompt || '').split(/\r?\n/).length;
+      const totalPromptLines = Math.max(1, Math.ceil(promptLen / 76)) + (explicitLines - 1);
+      return totalPromptLines * 5.8 + (Number(item.lines) || 3) * 10.5 + 4.2;
+    }
     case 'mcq':
       return wrappedTextLines * 5.8 + 13.5;
     case 'math_box':
@@ -6114,7 +6118,7 @@ export function WafiWorksheetBuilder({
                               const ansLabel = section.answerLabel !== undefined ? section.answerLabel : 'Ans:';
                               return (
                                 <li key={item.id}>
-                                  <div className="flex items-baseline gap-3 mb-2">
+                                  <div className="flex items-baseline gap-3 mb-2" style={{ whiteSpace: 'pre-line' }}>
                                     <span className="font-bold">{section.startIndex + idx + 1}.</span>
                                     <span>{item.prompt}</span>
                                   </div>
