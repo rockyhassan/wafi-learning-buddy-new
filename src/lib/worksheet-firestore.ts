@@ -21,6 +21,31 @@ import {
   FirebaseError,
 } from 'firebase/firestore';
 
+/**
+ * Safely normalize any timestamp value to ISO string
+ * Handles: Firestore Timestamp, Date, ISO string, numeric timestamp, undefined
+ */
+function toSafeIsoString(val: any): string {
+  // Firestore Timestamp with toDate() method
+  if (val && typeof val.toDate === 'function') {
+    return val.toDate().toISOString();
+  }
+  // Date or object with toISOString() method
+  if (val && typeof val.toISOString === 'function') {
+    return val.toISOString();
+  }
+  // Already a string
+  if (typeof val === 'string') {
+    return val;
+  }
+  // Numeric timestamp
+  if (typeof val === 'number') {
+    return new Date(val).toISOString();
+  }
+  // Fallback: current timestamp
+  return new Date().toISOString();
+}
+
 export interface WorksheetHeader {
   title: string;
   studentName: string;
@@ -91,14 +116,8 @@ export async function getWorksheets(fallbackToLocalstorage = true): Promise<Work
       return {
         ...data,
         id: doc.id,
-        updatedAt:
-          data.updatedAt instanceof Timestamp
-            ? data.updatedAt.toISOString()
-            : data.updatedAt,
-        createdAt:
-          data.createdAt instanceof Timestamp
-            ? data.createdAt.toISOString()
-            : data.createdAt,
+        updatedAt: toSafeIsoString(data.updatedAt),
+        createdAt: data.createdAt ? toSafeIsoString(data.createdAt) : undefined,
       };
     });
   } catch (error) {
@@ -134,14 +153,8 @@ export async function getWorksheetById(worksheetId: string): Promise<Worksheet |
       return {
         ...data,
         id: docSnap.id,
-        updatedAt:
-          data.updatedAt instanceof Timestamp
-            ? data.updatedAt.toISOString()
-            : data.updatedAt,
-        createdAt:
-          data.createdAt instanceof Timestamp
-            ? data.createdAt.toISOString()
-            : data.createdAt,
+        updatedAt: toSafeIsoString(data.updatedAt),
+        createdAt: data.createdAt ? toSafeIsoString(data.createdAt) : undefined,
       };
     }
 
@@ -220,14 +233,8 @@ export function subscribeToWorksheets(
           return {
             ...data,
             id: doc.id,
-            updatedAt:
-              data.updatedAt instanceof Timestamp
-                ? data.updatedAt.toISOString()
-                : data.updatedAt,
-            createdAt:
-              data.createdAt instanceof Timestamp
-                ? data.createdAt.toISOString()
-                : data.createdAt,
+            updatedAt: toSafeIsoString(data.updatedAt),
+            createdAt: data.createdAt ? toSafeIsoString(data.createdAt) : undefined,
           };
         });
 

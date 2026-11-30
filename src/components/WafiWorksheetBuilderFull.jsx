@@ -96,7 +96,7 @@ export function estimateItemHeightMm(sectionType, item) {
     case 'math_vertical': {
       const numbers = (item.numbers || []).filter(n => n && n.trim());
       const maxRows = Math.max(1, numbers.length);
-      return maxRows * 6.2 + 18;
+      return maxRows * 5.8 + 14;
     }
     case 'math_missing_digit': {
       const rows = (item.rows || []).filter(r => r && r.trim());
@@ -292,10 +292,78 @@ export function paginateWorksheet(worksheet) {
       while (itemIdx < section.items.length) {
         const headerCost = isContinuation ? 10 : sectionHeaderMm;
         
+        // Estimate first row height using max (not average) of item heights
+        const firstRowEndIdx = Math.min(itemIdx + cols, section.items.length);
+        const firstRowItems = section.items.slice(itemIdx, firstRowEndIdx);
+        const estimatedRowHeightMm = Math.max(...firstRowItems.map(it => estimateItemHeightMm(section.type, it)));
+        const firstRowTopMarginMm = !isContinuation ? FIRST_ROW_MARGIN_MM : 0;
+        const firstRowMm = estimatedRowHeightMm + firstRowTopMarginMm;
+        
+        if (remainingMm < headerCost + firstRowMm && currentPage.sections.length > 0) {
+          pushNewPage();
+          isContinuation = false;
+        }
+
+        remainingMm -= headerCost;
+        
+        const pageItems = [];
+        const startIndex = itemIdx;
+        let pageUsedSecMm = headerCost;
+        let pageRowsCount = 0;
+
+        // Add complete rows
+        while (itemIdx < section.items.length) {
+          const rowEndIdx = Math.min(itemIdx + cols, section.items.length);
+          const rowItems = section.items.slice(itemIdx, rowEndIdx);
+          
+          // Estimate row height using max (not average) of item heights
+          const rowHeightEst = Math.max(...rowItems.map(it => estimateItemHeightMm(section.type, it)));
+          const rowGapMm = pageRowsCount === 0 ? FIRST_ROW_MARGIN_MM : ROW_GAP_MM;
+          const rowMm = rowGapMm + rowHeightEst;
+
+          if (remainingMm - pageUsedSecMm < rowMm && pageItems.length > 0) {
+            break;
+          }
+
+          for (const item of rowItems) {
+            pageItems.push(item);
+          }
+          pageUsedSecMm += rowMm;
+          pageRowsCount += 1;
+          itemIdx += cols;
+        }
+
+        currentPage.sections.push({
+          ...section,
+          startIndex,
+          isContinuation,
+          items: pageItems
+        });
+
+        pageUsedSecMm += 4; // SEC_GAP_MM
+        remainingMm -= pageUsedSecMm;
+
+        if (itemIdx < section.items.length) {
+          pushNewPage();
+          isContinuation = true;
+        }
+      }
+      continue; // Skip to next section
+    }
+
+    // For math_missing_digit, process items in row chunks (3-column grid)
+    if (section.type === 'math_missing_digit') {
+      const cols = Number(section.columnsPerRow) || 3;
+      const ROW_GAP_MM = 14 * PX_TO_MM; // 14px row gap = ~3.7mm
+      const FIRST_ROW_MARGIN_MM = 8 * PX_TO_MM; // 8px top margin = ~2.1mm
+      
+      while (itemIdx < section.items.length) {
+        const headerCost = isContinuation ? 10 : sectionHeaderMm;
+        
         // Estimate first row height
         const firstRowEndIdx = Math.min(itemIdx + cols, section.items.length);
         const firstRowItems = section.items.slice(itemIdx, firstRowEndIdx);
-        const estimatedRowHeightMm = firstRowItems.reduce((sum, it) => sum + estimateItemHeightMm(section.type, it), 0) / firstRowItems.length;
+        const estimatedRowHeightMm = Math.max(...firstRowItems.map(it => estimateItemHeightMm(section.type, it)));
         const firstRowTopMarginMm = !isContinuation ? FIRST_ROW_MARGIN_MM : 0;
         const firstRowMm = estimatedRowHeightMm + firstRowTopMarginMm;
         
@@ -317,7 +385,7 @@ export function paginateWorksheet(worksheet) {
           const rowItems = section.items.slice(itemIdx, rowEndIdx);
           
           // Estimate row height
-          const rowHeightEst = rowItems.reduce((sum, it) => sum + estimateItemHeightMm(section.type, it), 0) / rowItems.length;
+          const rowHeightEst = Math.max(...rowItems.map(it => estimateItemHeightMm(section.type, it)));
           const rowGapMm = pageRowsCount === 0 ? FIRST_ROW_MARGIN_MM : ROW_GAP_MM;
           const rowMm = rowGapMm + rowHeightEst;
 
@@ -574,7 +642,85 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
       return; // Skip to next section
     }
 
-    // Non-atomic, non-math_vertical sections: item-by-item measurement with margin collapsing
+    // For math_missing_digit, process items in row chunks (3-column grid)
+    if (sec.type === 'math_missing_digit') {
+      const cols = Number(sec.columnsPerRow) || 3;
+      const ROW_GAP_MM = 14 * PX_TO_MM; // 14px row gap = ~3.7mm
+      const FIRST_ROW_MARGIN_MM = 8 * PX_TO_MM; // 8px top margin = ~2.1mm
+
+      while (itemIdx < sec.items.length) {
+        const headerCostMm = isContinuation ? contHeaderMm : normalHeaderMm;
+
+        // Measure first row height
+        const firstRowEndIdx = Math.min(itemIdx + cols, sec.items.length);
+        let firstRowHeightMm = 0;
+        for (let i = itemIdx; i < firstRowEndIdx; i++) {
+          const itemEl = container.querySelector(`[data-measure-item="${secIdx}-${i}"]`);
+          const rectH = itemEl ? itemEl.getBoundingClientRect().height * PX_TO_MM : 20;
+          firstRowHeightMm = Math.max(firstRowHeightMm, rectH);
+        }
+        
+        const firstRowTopMarginMm = !isContinuation ? FIRST_ROW_MARGIN_MM : 0;
+        const minNeededMm = headerCostMm + firstRowTopMarginMm + firstRowHeightMm;
+
+        if (currentUsedMm + minNeededMm > TARGET_INTERIOR_MM && currentPage.sections.length > 0) {
+          pushNewPage();
+          isContinuation = false;
+        }
+
+        const activeHeaderCostMm = isContinuation ? contHeaderMm : normalHeaderMm;
+        let pageUsedSecMm = activeHeaderCostMm;
+        const pageItems = [];
+        const startIndex = itemIdx;
+        let pageRowsCount = 0;
+
+        // Add complete rows to page
+        while (itemIdx < sec.items.length) {
+          const rowEndIdx = Math.min(itemIdx + cols, sec.items.length);
+          
+          // Measure the current row
+          let rowHeightMm = 0;
+          for (let i = itemIdx; i < rowEndIdx; i++) {
+            const itemEl = container.querySelector(`[data-measure-item="${secIdx}-${i}"]`);
+            const rectH = itemEl ? itemEl.getBoundingClientRect().height * PX_TO_MM : 20;
+            rowHeightMm = Math.max(rowHeightMm, rectH);
+          }
+          
+          // Add gap: first row has top margin, subsequent rows have gap
+          const rowGapMm = pageRowsCount === 0 ? FIRST_ROW_MARGIN_MM : ROW_GAP_MM;
+          const rowTotalMm = rowGapMm + rowHeightMm;
+
+          // Check if row fits on current page
+          if (currentUsedMm + pageUsedSecMm + rowTotalMm > TARGET_INTERIOR_MM && pageItems.length > 0) {
+            break;
+          }
+
+          // Add row items to page
+          for (let i = itemIdx; i < rowEndIdx; i++) {
+            pageItems.push(sec.items[i]);
+          }
+          pageUsedSecMm += rowTotalMm;
+          pageRowsCount += 1;
+          itemIdx += cols;
+        }
+
+        currentPage.sections.push({
+          ...sec,
+          startIndex,
+          isContinuation,
+          items: pageItems
+        });
+
+        pageUsedSecMm += SEC_GAP_MM;
+        currentUsedMm += pageUsedSecMm;
+
+        if (itemIdx < sec.items.length) {
+          pushNewPage();
+          isContinuation = true;
+        }
+      }
+      return; // Skip to next section
+    }
     while (itemIdx < sec.items.length) {
       const headerCostMm = isContinuation ? contHeaderMm : normalHeaderMm;
 
