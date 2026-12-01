@@ -3490,8 +3490,8 @@ export function WafiWorksheetBuilder({
           if (section.type === 'inline_choice') {
             const fontSize = 3.7;
             const lineHeight = 5.2; // mm per text line
-            const checkboxW = 5.5; // mm width for checkbox column
-            const rowH = 5.2; // mm height per row in inline box
+            const checkboxW = 5.0; // mm width for checkbox column
+            const rowH = 4.6; // mm height per row in inline box
             
             section.items.forEach((item, idxItem) => {
               const itemNumStr = `${section.startIndex + idxItem + 1}.`;
@@ -3545,9 +3545,9 @@ export function WafiWorksheetBuilder({
                 } else if (part.type === 'options') {
                   const opts = part.content || [];
                   
-                  // Compute box dimensions
-                  const maxOptW = Math.max(...opts.map(o => cCtx.measureText(o).width * PX_TO_MM), 20);
-                  const boxW = checkboxW + maxOptW + 2; // checkbox + options + padding
+                  // Compute box dimensions: exact text width in mm + 4mm padding for checkbox
+                  const maxOptW = Math.max(...opts.map(o => cCtx.measureText(o).width * PX_TO_MM)) + 4;
+                  const boxW = checkboxW + maxOptW; // checkbox + padded option text width
                   const boxH = opts.length * rowH;
                   
                   // Check if box fits on current line
@@ -3595,7 +3595,7 @@ export function WafiWorksheetBuilder({
                   cCtx.lineWidth = 0.25;
                   
                   // Outer rectangle
-                  cCtx.strokeRect(boxX, boxY + (lineHeight - boxH) / 2, cbW + mOW + 2, boxH);
+                  cCtx.strokeRect(boxX, boxY + (lineHeight - boxH) / 2, cbW + mOW, boxH);
                   
                   // Vertical divider between checkbox and options
                   cCtx.beginPath();
@@ -3608,7 +3608,7 @@ export function WafiWorksheetBuilder({
                     const rowY = boxY + (lineHeight - boxH) / 2 + rowIdx * rH;
                     cCtx.beginPath();
                     cCtx.moveTo(boxX, rowY);
-                    cCtx.lineTo(boxX + cbW + mOW + 2, rowY);
+                    cCtx.lineTo(boxX + cbW + mOW, rowY);
                     cCtx.stroke();
                   }
                   
@@ -6636,7 +6636,7 @@ export function WafiWorksheetBuilder({
                             >
                               {idx + 1}.
                             </span>
-                            <div style={{ flex: 1, lineHeight: '1.5' }}>
+                            <div style={{ flex: 1, lineHeight: '2.2' }}>
                               {sentenceParts.map((part, pIdx) => {
                                 if (part.type === 'text') {
                                   return (
@@ -6650,10 +6650,11 @@ export function WafiWorksheetBuilder({
                                     <table
                                       key={pIdx}
                                       style={{
+                                        width: 'auto',
                                         display: 'inline-table',
                                         verticalAlign: 'middle',
                                         borderCollapse: 'collapse',
-                                        margin: '2px 6px'
+                                        margin: '2px 5px'
                                       }}
                                     >
                                       <tbody>
@@ -6661,7 +6662,8 @@ export function WafiWorksheetBuilder({
                                           <tr key={oIdx}>
                                             <td
                                               style={{
-                                                width: '22px',
+                                                width: '18px',
+                                                minWidth: '18px',
                                                 height: '18px',
                                                 border: '1px solid #334155',
                                                 textAlign: 'center',
@@ -6672,11 +6674,13 @@ export function WafiWorksheetBuilder({
                                             </td>
                                             <td
                                               style={{
-                                                padding: '2px 8px',
+                                                width: 'auto',
+                                                whiteSpace: 'nowrap',
+                                                padding: '1px 8px',
                                                 border: '1px solid #334155',
-                                                fontSize: '14px',
-                                                color: '#1e293b',
-                                                whiteSpace: 'nowrap'
+                                                fontSize: '12px',
+                                                lineHeight: '1.25',
+                                                color: '#1e293b'
                                               }}
                                             >
                                               {opt}
