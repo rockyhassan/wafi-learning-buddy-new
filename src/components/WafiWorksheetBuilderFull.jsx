@@ -46,7 +46,8 @@ const SECTION_TYPES = [
   { id: 'math_vertical', label: 'Vertical Math (Column)', icon: Calculator },
   { id: 'math_missing_digit', label: 'Missing Digit Math', icon: Calculator },
   { id: 'passage_cloze', label: 'Passage / Cloze', icon: BookMarked },
-  { id: 'tick_sentence', label: 'Tick Correct Sentence', icon: CheckSquare }
+  { id: 'tick_sentence', label: 'Tick Correct Sentence', icon: CheckSquare },
+  { id: 'inline_choice', label: 'Inline Tick Boxes', icon: CheckSquare }
 ];
 
 // --- Starter Textbook Chapter (Works 100% Offline) ---
@@ -119,6 +120,14 @@ export function estimateItemHeightMm(sectionType, item) {
       const wrappedA = Math.ceil(sentenceALen / 76);
       const wrappedB = Math.ceil(sentenceBLen / 76);
       return (Math.max(1, wrappedA) + Math.max(1, wrappedB)) * 5.7 + 4.2;
+    }
+    case 'inline_choice': {
+      const sentenceLen = (item.sentence || '').length;
+      const wrappedLines = Math.max(1, Math.ceil(sentenceLen / 76));
+      // Estimate inline boxes: ~11mm per box pair (2-row table)
+      const boxCount = (item.sentence || '').match(/\[[^\]]+\]/g)?.length || 0;
+      const inlineBoxHeight = boxCount > 0 ? 11.5 : 0;
+      return wrappedLines * 5.7 + inlineBoxHeight + 3.5;
     }
     default:
       return wrappedTextLines * 5.5 + 5;
@@ -231,6 +240,25 @@ export function renderMissingDigitMathGrid(item, renderContext = 'html') {
     renderCell,
     operator: item.operator || '−'
   };
+}
+
+/**
+ * Parse inline choice sentence into segments and option groups
+ * Returns array of { type: 'text'|'options', content: string | Array<string> }
+ * Example: "Jakarta is [Indonesia | Rep. Indonesia]" → 
+ *   [{ type: 'text', content: 'Jakarta is ' }, { type: 'options', content: ['Indonesia', 'Rep. Indonesia'] }]
+ */
+export function parseInlineChoiceSentence(sentence) {
+  if (!sentence) return [];
+  const parts = sentence.split(/(\[[^\]]+\])/g);
+  return parts.map(part => {
+    if (part.startsWith('[') && part.endsWith(']')) {
+      const optText = part.slice(1, -1);
+      const options = optText.split('|').map(o => o.trim());
+      return { type: 'options', content: options };
+    }
+    return { type: 'text', content: part };
+  }).filter(p => p.content || p.type === 'options');
 }
 
 // Fallback heuristic pagination for instant SSR and initial render
@@ -1116,6 +1144,23 @@ export function resolveSolvedItem(section, item, idx) {
       };
     }
 
+    case 'inline_choice': {
+      const sentence = item.sentence || '';
+      const rawAns = item.answer && String(item.answer).trim();
+      const answer = rawAns || '(Not provided)';
+
+      return {
+        type,
+        itemIndex: idx,
+        question: sentence,
+        sentence,
+        answer,
+        displayAnswer: answer,
+        isProvided: Boolean(rawAns),
+        explanation
+      };
+    }
+
     default: {
       const rawAns = item.answer && String(item.answer).trim();
       return {
@@ -1190,6 +1235,14 @@ export function estimateSolvedItemHeightMm(section, item, idx) {
       const aLines = Math.max(1, Math.ceil(((solved.questionA || '').length + 8) / 80));
       const bLines = Math.max(1, Math.ceil(((solved.questionB || '').length + 8) / 80));
       baseHeight = 4.5 + aLines * 4.4 + bLines * 4.4 + 4.0;
+      break;
+    }
+    case 'inline_choice': {
+      const sentenceLen = (solved.sentence || '').length;
+      const answerLen = (solved.answer || '').length;
+      const sentenceLines = Math.max(1, Math.ceil(sentenceLen / 85));
+      const answerLines = Math.max(1, Math.ceil(answerLen / 80));
+      baseHeight = sentenceLines * 4.6 + answerLines * 4.4 + 4.5;
       break;
     }
     case 'math_vertical': {
@@ -1534,6 +1587,21 @@ export function SolvedItemCard({ section, item, idx, startIndex = 0 }) {
                 <span className="font-bold">{solved.correctChoice === 'B' ? '✓ [B]' : '[ ] B'}</span>
                 <span>{solved.questionB}</span>
               </div>
+            </div>
+          </div>
+        );
+      }
+
+      case 'inline_choice': {
+        return (
+          <div className="text-xs text-slate-900">
+            <div className="font-bold text-slate-800 mb-1">{itemNumber}. Select the correct option(s):</div>
+            <div className="bg-slate-50 border border-slate-200 rounded p-2.5 mb-2 text-justify leading-relaxed text-slate-700">
+              {solved.sentence}
+            </div>
+            <div className="pl-2 font-medium text-indigo-950">
+              <span className="font-bold text-indigo-700 mr-1.5">Answer:</span>
+              <span className="font-bold underline decoration-indigo-500">{solved.answer}</span>
             </div>
           </div>
         );
@@ -2545,7 +2613,14 @@ export function WafiWorksheetBuilder({
     const sectionConfig = SECTION_TYPES.find((t) => t.id === typeId);
     const newSectionId = `sec-${Date.now()}`;
     const nextLetter = String.fromCharCode(65 + worksheet.sections.length);
-    const defaultTitle = `${nextLetter}. ${sectionConfig ? sectionConfig.label : 'New Section'}`;
+    
+    let defaultTitle;
+    if (typeId === 'inline_choice') {
+      defaultTitle = `${nextLetter}. Tick (✓) the correct boxes to complete the sentences.`;
+    } else {
+      defaultTitle = `${nextLetter}. ${sectionConfig ? sectionConfig.label : 'New Section'}`;
+    }
+    
     const newSection = {
       id: newSectionId,
       type: typeId,
@@ -3411,6 +3486,153 @@ export function WafiWorksheetBuilder({
             });
           }
 
+          // 10. INLINE CHOICE
+          if (section.type === 'inline_choice') {
+            const fontSize = 3.7;
+            const lineHeight = 5.2; // mm per text line
+            const checkboxW = 5.5; // mm width for checkbox column
+            const rowH = 5.2; // mm height per row in inline box
+            
+            section.items.forEach((item, idxItem) => {
+              const itemNumStr = `${section.startIndex + idxItem + 1}.`;
+              const sentence = item.sentence || '';
+              
+              // Draw item number
+              ctx.fillStyle = '#020617';
+              ctx.font = `600 3.8px ${fontStack}`;
+              ctx.textAlign = 'left';
+              ctx.fillText(itemNumStr, MARGIN_LEFT, y + lineHeight / 2 + 1.2);
+              
+              // Parse sentence into text and option groups
+              const parts = parseInlineChoiceSentence(sentence);
+              
+              // Track current x/y position for inline rendering
+              let curX = MARGIN_LEFT + 6; // Start after item number
+              let curY = y;
+              let maxLineHeight = lineHeight;
+              const lineItems = []; // Array of { type, content, x, y, width, height }
+              
+              // First pass: layout all segments on this line, wrapping if needed
+              for (const part of parts) {
+                if (part.type === 'text') {
+                  const words = (part.content || '').split(/\s+/).filter(w => w.length > 0);
+                  
+                  for (const word of words) {
+                    const wordW = cCtx.measureText(word + ' ').width * PX_TO_MM;
+                    
+                    // Check if word fits on current line
+                    if (curX + wordW > MARGIN_LEFT + CONTENT_W && lineItems.length > 0) {
+                      // Wrap to next line
+                      curY += maxLineHeight + 2;
+                      curX = MARGIN_LEFT + 6;
+                      maxLineHeight = lineHeight;
+                    }
+                    
+                    lineItems.push({
+                      type: 'text',
+                      content: word,
+                      x: curX,
+                      y: curY,
+                      width: wordW,
+                      height: lineHeight
+                    });
+                    
+                    curX += wordW;
+                  }
+                  // Add space after text segment
+                  curX += cCtx.measureText(' ').width * PX_TO_MM;
+                  
+                } else if (part.type === 'options') {
+                  const opts = part.content || [];
+                  
+                  // Compute box dimensions
+                  const maxOptW = Math.max(...opts.map(o => cCtx.measureText(o).width * PX_TO_MM), 20);
+                  const boxW = checkboxW + maxOptW + 2; // checkbox + options + padding
+                  const boxH = opts.length * rowH;
+                  
+                  // Check if box fits on current line
+                  if (curX + boxW > MARGIN_LEFT + CONTENT_W && lineItems.length > 0) {
+                    // Wrap to next line
+                    curY += maxLineHeight + 2;
+                    curX = MARGIN_LEFT + 6;
+                    maxLineHeight = lineHeight;
+                  }
+                  
+                  lineItems.push({
+                    type: 'options',
+                    content: opts,
+                    x: curX,
+                    y: curY,
+                    width: boxW,
+                    height: boxH,
+                    checkboxW,
+                    maxOptW,
+                    rowH
+                  });
+                  
+                  curX += boxW + 2.5; // Add spacing after box
+                  maxLineHeight = Math.max(maxLineHeight, boxH);
+                }
+              }
+              
+              // Second pass: render all segments
+              cCtx.fillStyle = '#020617';
+              cCtx.font = `400 ${fontSize}px ${fontStack}`;
+              cCtx.textAlign = 'left';
+              
+              for (const item of lineItems) {
+                if (item.type === 'text') {
+                  // Draw text, vertically centered on line
+                  const textBaseline = item.y + item.height / 2 + 1.2;
+                  cCtx.fillText(item.content + ' ', item.x, textBaseline);
+                  
+                } else if (item.type === 'options') {
+                  const { content: opts, x: boxX, y: boxY, checkboxW: cbW, maxOptW: mOW, rowH: rH } = item;
+                  const boxH = opts.length * rH;
+                  
+                  // Draw outer box border and dividers
+                  cCtx.strokeStyle = '#334155';
+                  cCtx.lineWidth = 0.25;
+                  
+                  // Outer rectangle
+                  cCtx.strokeRect(boxX, boxY + (lineHeight - boxH) / 2, cbW + mOW + 2, boxH);
+                  
+                  // Vertical divider between checkbox and options
+                  cCtx.beginPath();
+                  cCtx.moveTo(boxX + cbW, boxY + (lineHeight - boxH) / 2);
+                  cCtx.lineTo(boxX + cbW, boxY + (lineHeight - boxH) / 2 + boxH);
+                  cCtx.stroke();
+                  
+                  // Horizontal dividers between rows
+                  for (let rowIdx = 1; rowIdx < opts.length; rowIdx++) {
+                    const rowY = boxY + (lineHeight - boxH) / 2 + rowIdx * rH;
+                    cCtx.beginPath();
+                    cCtx.moveTo(boxX, rowY);
+                    cCtx.lineTo(boxX + cbW + mOW + 2, rowY);
+                    cCtx.stroke();
+                  }
+                  
+                  // Draw option text in right cells
+                  cCtx.fillStyle = '#020617';
+                  cCtx.font = `400 ${fontSize - 0.2}px ${fontStack}`;
+                  cCtx.textAlign = 'left';
+                  
+                  for (let rowIdx = 0; rowIdx < opts.length; rowIdx++) {
+                    const optionText = opts[rowIdx];
+                    const rowY = boxY + (lineHeight - boxH) / 2 + rowIdx * rH;
+                    const rowCenterY = rowY + rH / 2 + 1.0; // Vertically center text
+                    
+                    // Draw option text with 2px padding from divider
+                    cCtx.fillText(optionText, boxX + cbW + 2, rowCenterY);
+                  }
+                }
+              }
+              
+              // Advance y to next item
+              y = curY + maxLineHeight + 5;
+            });
+          }
+
           y += 3.5;
         });
 
@@ -3743,6 +3965,42 @@ export function WafiWorksheetBuilder({
                   cCtx.fillText(line, MARGIN_LEFT + 4, curY + lIdx * 4.4);
                 });
                 lastContentBaseline = curY + (linesB.length - 1) * 4.4;
+              }
+              break;
+            }
+
+            case 'inline_choice': {
+              const headerText = `${startNum}. Select the correct option(s):`;
+              const sentenceText = solved.sentence;
+              const answerText = `Answer: ${solved.answer}`;
+              
+              const sentenceLines = wrapTextLines(cCtx, sentenceText, CONTENT_W - 8);
+              const answerLines = wrapTextLines(cCtx, answerText, CONTENT_W - 8);
+              
+              blockH = 4.5 + sentenceLines.length * 4.4 + answerLines.length * 4.4 + 3.0;
+              
+              if (!isDryRun) {
+                // Draw header
+                cCtx.fillStyle = '#0f172a';
+                cCtx.font = `600 3.7px ${fontStack}`;
+                cCtx.fillText(headerText, MARGIN_LEFT, curY);
+                curY += 4.5;
+                
+                // Draw sentence
+                cCtx.fillStyle = '#334155';
+                cCtx.font = `400 3.6px ${fontStack}`;
+                sentenceLines.forEach((line, lIdx) => {
+                  cCtx.fillText(line, MARGIN_LEFT + 4, curY + lIdx * 4.4);
+                });
+                curY += sentenceLines.length * 4.4 + 1.0;
+                
+                // Draw answer
+                cCtx.fillStyle = '#065f46';
+                cCtx.font = `700 3.6px ${fontStack}`;
+                answerLines.forEach((line, lIdx) => {
+                  cCtx.fillText(line, MARGIN_LEFT + 4, curY + lIdx * 4.4);
+                });
+                lastContentBaseline = curY + (answerLines.length - 1) * 4.4;
               }
               break;
             }
@@ -4148,6 +4406,8 @@ export function WafiWorksheetBuilder({
             ? { id: newId, passage: 'The men worked ( patient / patiently ) under the hot sun. They were very ___________.', answer: 'patiently' }
             : s.type === 'tick_sentence'
             ? { id: newId, sentenceA: 'Sentence A here...', sentenceB: 'Sentence B here...', answer: 'A' }
+            : s.type === 'inline_choice'
+            ? { id: newId, sentence: 'Jakarta is the capital of [Indonesia | Republic of Indonesia].', answer: '', explanation: '' }
             : { id: newId, prompt: 'Question...', answer: '', lines: 3 };
         return { ...s, items: [...s.items, newItem] };
       })
@@ -4293,6 +4553,8 @@ export function WafiWorksheetBuilder({
       } else if (section.type === 'tick_sentence') {
         const parts = line.split('|');
         return { id, sentenceA: parts[0]?.trim() || '', sentenceB: parts[1]?.trim() || '', answer: 'A' };
+      } else if (section.type === 'inline_choice') {
+        return { id, sentence: line.trim(), answer: '', explanation: '' };
       } else {
         return { id, prompt: line, answer: '', boxHeight: 26 };
       }
@@ -5204,6 +5466,42 @@ export function WafiWorksheetBuilder({
                                   B
                                 </button>
                               </div>
+                            </div>
+                          </>
+                        )}
+
+                        {section.type === 'inline_choice' && (
+                          <>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Sentence with inline options</label>
+                              <div className="text-xs text-slate-500 mb-1 italic">Use [Option 1 | Option 2] for inline tick boxes</div>
+                              <textarea
+                                placeholder="e.g. Jakarta is the capital of [Indonesia | Republic of Indonesia]."
+                                value={item.sentence || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { sentence: e.target.value })}
+                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                rows={3}
+                              />
+                            </div>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Answer</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Hong Kong, the Tropic of Cancer"
+                                value={item.answer || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { answer: e.target.value })}
+                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Explanation (optional)</label>
+                              <textarea
+                                placeholder="Teacher's note or explanation..."
+                                value={item.explanation || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { explanation: e.target.value })}
+                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                rows={2}
+                              />
                             </div>
                           </>
                         )}
@@ -6315,6 +6613,89 @@ export function WafiWorksheetBuilder({
                     </ol>
                   )}
 
+                  {/* 10. Inline Choice */}
+                  {section.type === 'inline_choice' && (
+                    <ol className="text-[16px]" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                      {(section.items || []).map((item, idx) => {
+                        const sentenceParts = parseInlineChoiceSentence(item.sentence || '');
+                        return (
+                          <li
+                            key={item.id || idx}
+                            data-measure-item={`${secIdx}-${idx}`}
+                            className="mb-6"
+                            style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}
+                          >
+                            <span
+                              className="font-bold"
+                              style={{
+                                minWidth: '20px',
+                                lineHeight: '1.35',
+                                fontWeight: 700,
+                                color: '#020617'
+                              }}
+                            >
+                              {idx + 1}.
+                            </span>
+                            <div style={{ flex: 1, lineHeight: '1.5' }}>
+                              {sentenceParts.map((part, pIdx) => {
+                                if (part.type === 'text') {
+                                  return (
+                                    <span key={pIdx} className="text-slate-800">
+                                      {part.content}
+                                    </span>
+                                  );
+                                } else if (part.type === 'options') {
+                                  const options = part.content || [];
+                                  return (
+                                    <table
+                                      key={pIdx}
+                                      style={{
+                                        display: 'inline-table',
+                                        verticalAlign: 'middle',
+                                        borderCollapse: 'collapse',
+                                        margin: '2px 6px'
+                                      }}
+                                    >
+                                      <tbody>
+                                        {options.map((opt, oIdx) => (
+                                          <tr key={oIdx}>
+                                            <td
+                                              style={{
+                                                width: '22px',
+                                                height: '18px',
+                                                border: '1px solid #334155',
+                                                textAlign: 'center',
+                                                padding: 0
+                                              }}
+                                            >
+                                              {/* Empty checkbox cell */}
+                                            </td>
+                                            <td
+                                              style={{
+                                                padding: '2px 8px',
+                                                border: '1px solid #334155',
+                                                fontSize: '14px',
+                                                color: '#1e293b',
+                                                whiteSpace: 'nowrap'
+                                              }}
+                                            >
+                                              {opt}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  );
+                                }
+                                return null;
+                              })}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+
                   {/* 7.5. Vertical Math (Column) – MEASUREMENT HARNESS */}
                   {section.type === 'math_vertical' && (
                     <div 
@@ -7087,6 +7468,89 @@ export function WafiWorksheetBuilder({
                                 </div>
                               </li>
                             ))}
+                          </ol>
+                        )}
+
+                        {/* 10. Inline Choice */}
+                        {section.type === 'inline_choice' && (
+                          <ol className="text-[16px]" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                            {section.items.map((item, idx) => {
+                              const sentenceParts = parseInlineChoiceSentence(item.sentence || '');
+                              return (
+                                <li 
+                                  key={item.id} 
+                                  className="mb-6"
+                                  style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}
+                                >
+                                  <span 
+                                    className="font-bold"
+                                    style={{ 
+                                      minWidth: '20px',
+                                      lineHeight: '1.35', 
+                                      fontWeight: 700,
+                                      color: '#020617'
+                                    }}
+                                  >
+                                    {section.startIndex + idx + 1}.
+                                  </span>
+                                  
+                                  <div style={{ flex: 1, lineHeight: '1.5' }}>
+                                    {sentenceParts.map((part, pIdx) => {
+                                      if (part.type === 'text') {
+                                        return (
+                                          <span key={pIdx} className="text-slate-800">
+                                            {part.content}
+                                          </span>
+                                        );
+                                      } else if (part.type === 'options') {
+                                        const options = part.content || [];
+                                        return (
+                                          <table
+                                            key={pIdx}
+                                            style={{
+                                              display: 'inline-table',
+                                              verticalAlign: 'middle',
+                                              borderCollapse: 'collapse',
+                                              margin: '2px 6px'
+                                            }}
+                                          >
+                                            <tbody>
+                                              {options.map((opt, oIdx) => (
+                                                <tr key={oIdx}>
+                                                  <td
+                                                    style={{
+                                                      width: '22px',
+                                                      height: '18px',
+                                                      border: '1px solid #334155',
+                                                      textAlign: 'center',
+                                                      padding: 0
+                                                    }}
+                                                  >
+                                                    {/* Empty checkbox cell */}
+                                                  </td>
+                                                  <td
+                                                    style={{
+                                                      padding: '2px 8px',
+                                                      border: '1px solid #334155',
+                                                      fontSize: '14px',
+                                                      color: '#1e293b',
+                                                      whiteSpace: 'nowrap'
+                                                    }}
+                                                  >
+                                                    {opt}
+                                                  </td>
+                                                </tr>
+                                              ))}
+                                            </tbody>
+                                          </table>
+                                        );
+                                      }
+                                      return null;
+                                    })}
+                                  </div>
+                                </li>
+                              );
+                            })}
                           </ol>
                         )}
                       </section>
