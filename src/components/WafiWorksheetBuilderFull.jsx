@@ -1726,7 +1726,7 @@ export function getWorksheetPrintCss(fontStack, options = false) {
       height: 286.5mm;
       min-height: 286.5mm;
       position: relative;
-      padding: 5mm 4mm 7mm 12mm;
+      padding: 5mm 3mm 7mm 15mm;
       margin: 0 auto;
       background: #ffffff;
       display: flex;
@@ -2645,8 +2645,8 @@ export function WafiWorksheetBuilder({
       const DPI_SCALE = 1240 / 210; // ~5.90476 px per mm
       const PAGE_W = 210;
       const PAGE_H = 297;
-      const MARGIN_LEFT = 22;
-      const MARGIN_RIGHT = 13;
+      const MARGIN_LEFT = 25;
+      const MARGIN_RIGHT = 10;
       const CONTENT_W = PAGE_W - MARGIN_LEFT - MARGIN_RIGHT;
 
       const fontStack =
@@ -2864,8 +2864,8 @@ export function WafiWorksheetBuilder({
 
           // 3. MATCH COLUMN A & B
           if (section.type === 'matching') {
-            const boxW = (CONTENT_W - 9) / 2; // Two boxes with ~9mm center gap
-            const gapW = 9; // Center gap for drawing lines
+            const boxW = (CONTENT_W - 16) / 2; // Two boxes with ~16 unit center gap
+            const gapW = 16; // Center gap for drawing lines
             const itemRowH = 8.5; // Row height per item
 
             if (!section.isContinuation) {
@@ -3414,10 +3414,42 @@ export function WafiWorksheetBuilder({
           y += 3.5;
         });
 
-        // Page Number Footer (Only if multi-page)
+        // Page Number Footer with Subject — Chapter (Only if multi-page)
         if (paginatedPages.length > 1) {
+          // Build footer meta text safely
+          const subjectTrimmed = (worksheet.header?.subject || '').trim();
+          const chapterTrimmed = (worksheet.header?.chapter || '').trim();
+          let footerMetaText = '';
+          if (subjectTrimmed && chapterTrimmed) {
+            footerMetaText = `${subjectTrimmed} — ${chapterTrimmed}`;
+          } else if (subjectTrimmed) {
+            footerMetaText = subjectTrimmed;
+          } else if (chapterTrimmed) {
+            footerMetaText = chapterTrimmed;
+          }
+
+          // Draw left-aligned footer meta text
+          if (footerMetaText) {
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#64748b';
+            ctx.font = `400 3.0px ${fontStack}`;
+            const maxMetaW = (CONTENT_W * 0.75) - 2;
+            const metaFit = ctx.measureText(footerMetaText).width;
+            if (metaFit > maxMetaW) {
+              // Truncate with ellipsis if too long
+              let truncated = footerMetaText;
+              while (ctx.measureText(truncated + '…').width > maxMetaW && truncated.length > 1) {
+                truncated = truncated.slice(0, -1);
+              }
+              ctx.fillText(truncated + '…', MARGIN_LEFT + 1, PAGE_H - 6);
+            } else {
+              ctx.fillText(footerMetaText, MARGIN_LEFT + 1, PAGE_H - 6);
+            }
+          }
+
+          // Draw right-aligned page counter
           ctx.textAlign = 'right';
-          ctx.fillStyle = '#94a3b8';
+          ctx.fillStyle = '#64748b';
           ctx.font = `400 3.2px ${fontStack}`;
           ctx.fillText(`Page ${page.pageNumber} of ${paginatedPages.length}`, MARGIN_LEFT + CONTENT_W - 2, PAGE_H - 6);
         }
@@ -3482,6 +3514,38 @@ export function WafiWorksheetBuilder({
         };
 
         const drawAkFooter = (cCtx, pageNum, totalPages) => {
+          // Build footer meta text safely
+          const subjectTrimmed = (worksheet.header?.subject || '').trim();
+          const chapterTrimmed = (worksheet.header?.chapter || '').trim();
+          let footerMetaText = '';
+          if (subjectTrimmed && chapterTrimmed) {
+            footerMetaText = `${subjectTrimmed} — ${chapterTrimmed}`;
+          } else if (subjectTrimmed) {
+            footerMetaText = subjectTrimmed;
+          } else if (chapterTrimmed) {
+            footerMetaText = chapterTrimmed;
+          }
+
+          // Draw left-aligned footer meta text
+          if (footerMetaText) {
+            cCtx.textAlign = 'left';
+            cCtx.fillStyle = '#64748b';
+            cCtx.font = `400 3.0px ${fontStack}`;
+            const maxMetaW = (CONTENT_W * 0.75) - 2;
+            const metaFit = cCtx.measureText(footerMetaText).width;
+            if (metaFit > maxMetaW) {
+              // Truncate with ellipsis if too long
+              let truncated = footerMetaText;
+              while (cCtx.measureText(truncated + '…').width > maxMetaW && truncated.length > 1) {
+                truncated = truncated.slice(0, -1);
+              }
+              cCtx.fillText(truncated + '…', MARGIN_LEFT + 1, PAGE_H - 6);
+            } else {
+              cCtx.fillText(footerMetaText, MARGIN_LEFT + 1, PAGE_H - 6);
+            }
+          }
+
+          // Draw right-aligned answer key page counter
           cCtx.textAlign = 'right';
           cCtx.fillStyle = '#64748b';
           cCtx.font = `400 3.2px ${fontStack}`;
@@ -5887,7 +5951,7 @@ export function WafiWorksheetBuilder({
                     <div
                       data-measure-atomic={secIdx}
                       className="text-[15.5px]"
-                      style={{ display: 'grid', gridTemplateColumns: '1fr 20px 1fr', gap: '20px', marginTop: '8px' }}
+                      style={{ display: 'grid', gridTemplateColumns: '1fr 52px 1fr', gap: '52px', marginTop: '8px' }}
                     >
                       <div style={{ border: '1.5px solid #1e293b', borderRadius: '4px', overflow: 'hidden' }}>
                         <div className="matching-col-header" style={{ borderBottom: '1.5px solid #1e293b', background: '#f1f5f9', fontWeight: 700, textAlign: 'center', padding: '7px 10px' }}>
@@ -6502,7 +6566,7 @@ export function WafiWorksheetBuilder({
 
                         {/* 3. Match Column A & B */}
                         {section.type === 'matching' && (
-                          <div className="text-[15.5px]" style={{ display: 'grid', gridTemplateColumns: '1fr 20px 1fr', gap: '20px', marginTop: '8px' }}>
+                          <div className="text-[15.5px]" style={{ display: 'grid', gridTemplateColumns: '1fr 52px 1fr', gap: '52px', marginTop: '8px' }}>
                             {/* Left Box (Column A) */}
                             <div style={{ border: '1.5px solid #1e293b', borderRadius: '4px', overflow: 'hidden' }}>
                               {!section.isContinuation && (
@@ -7031,17 +7095,44 @@ export function WafiWorksheetBuilder({
 
                   {paginatedPages.length > 1 && (
                     <div
-                      className="text-right text-xs text-slate-500"
                       style={{
                         position: 'absolute',
                         bottom: '1.5mm',
                         left: '12mm',
                         right: '4mm',
-                        textAlign: 'right',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        width: 'calc(100% - 16mm)',
+                        fontSize: '10px',
+                        color: '#64748b',
                         lineHeight: 1
                       }}
                     >
-                      Page {page.pageNumber} of {paginatedPages.length}
+                      <span
+                        style={{
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          maxWidth: '75%'
+                        }}
+                      >
+                        {(() => {
+                          const subjectTrimmed = (worksheet.header?.subject || '').trim();
+                          const chapterTrimmed = (worksheet.header?.chapter || '').trim();
+                          if (subjectTrimmed && chapterTrimmed) {
+                            return `${subjectTrimmed} — ${chapterTrimmed}`;
+                          } else if (subjectTrimmed) {
+                            return subjectTrimmed;
+                          } else if (chapterTrimmed) {
+                            return chapterTrimmed;
+                          }
+                          return '';
+                        })()}
+                      </span>
+                      <span style={{ whiteSpace: 'nowrap' }}>
+                        Page {page.pageNumber} of {paginatedPages.length}
+                      </span>
                     </div>
                   )}
                 </div>
@@ -7201,13 +7292,39 @@ export function WafiWorksheetBuilder({
                         bottom: '1.5mm',
                         left: '12mm',
                         right: '4mm',
-                        textAlign: 'right',
-                        fontSize: '11px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        width: 'calc(100% - 16mm)',
+                        fontSize: '10px',
                         color: '#64748b',
                         lineHeight: 1
                       }}
                     >
-                      Answer Key — Page {akPage.pageNumber} of {answerKeyPages.length}
+                      <span
+                        style={{
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          maxWidth: '75%'
+                        }}
+                      >
+                        {(() => {
+                          const subjectTrimmed = (worksheet.header?.subject || '').trim();
+                          const chapterTrimmed = (worksheet.header?.chapter || '').trim();
+                          if (subjectTrimmed && chapterTrimmed) {
+                            return `${subjectTrimmed} — ${chapterTrimmed}`;
+                          } else if (subjectTrimmed) {
+                            return subjectTrimmed;
+                          } else if (chapterTrimmed) {
+                            return chapterTrimmed;
+                          }
+                          return '';
+                        })()}
+                      </span>
+                      <span style={{ whiteSpace: 'nowrap' }}>
+                        Answer Key — Page {akPage.pageNumber} of {answerKeyPages.length}
+                      </span>
                     </div>
                   </div>
                 ))}
