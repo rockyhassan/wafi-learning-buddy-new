@@ -8,7 +8,7 @@ import {
   Scripts,
   useRouterState,
 } from "@tanstack/react-router";
-import { type ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 
 import appCss from "../styles.css?url";
 import { AppProvider } from "../lib/app-state";
@@ -16,6 +16,35 @@ import { AccessProvider } from "../lib/access-store";
 import { SchoolContentProvider } from "../lib/school-content";
 import { RouteGuard } from "../components/route-guard";
 import { Toaster } from "../components/ui/sonner";
+
+// Initialize chunk error handler
+if (typeof window !== "undefined") {
+  // Handle dynamic import chunk failures
+  window.addEventListener(
+    "error",
+    (event) => {
+      if (event.message?.includes("Failed to fetch dynamically imported module")) {
+        const reloaded = sessionStorage.getItem("__chunk_reload__");
+        if (!reloaded) {
+          sessionStorage.setItem("__chunk_reload__", "true");
+          window.location.reload();
+        }
+      }
+    },
+    true
+  );
+
+  // Also handle via unhandledrejection for Promise rejections
+  window.addEventListener("unhandledrejection", (event) => {
+    if (event.reason?.message?.includes("Failed to fetch dynamically imported module")) {
+      const reloaded = sessionStorage.getItem("__chunk_reload__");
+      if (!reloaded) {
+        sessionStorage.setItem("__chunk_reload__", "true");
+        window.location.reload();
+      }
+    }
+  });
+}
 
 function NotFoundComponent() {
   return (
