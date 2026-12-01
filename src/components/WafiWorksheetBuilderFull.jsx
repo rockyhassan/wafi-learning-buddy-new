@@ -6636,7 +6636,7 @@ export function WafiWorksheetBuilder({
                             >
                               {idx + 1}.
                             </span>
-                            <div style={{ flex: 1, lineHeight: '2.2' }}>
+                            <div style={{ flex: 1, lineHeight: '2.3', display: 'inline' }}>
                               {sentenceParts.map((part, pIdx) => {
                                 if (part.type === 'text') {
                                   return (
@@ -6647,48 +6647,49 @@ export function WafiWorksheetBuilder({
                                 } else if (part.type === 'options') {
                                   const options = part.content || [];
                                   return (
-                                    <table
+                                    <span
                                       key={pIdx}
                                       style={{
-                                        width: 'auto',
-                                        display: 'inline-table',
+                                        display: 'inline-flex',
+                                        flexDirection: 'column',
                                         verticalAlign: 'middle',
-                                        borderCollapse: 'collapse',
-                                        margin: '2px 5px'
+                                        border: '1px solid #334155',
+                                        margin: '2px 5px',
+                                        lineHeight: 1.25,
+                                        fontSize: '12px'
                                       }}
                                     >
-                                      <tbody>
-                                        {options.map((opt, oIdx) => (
-                                          <tr key={oIdx}>
-                                            <td
-                                              style={{
-                                                width: '18px',
-                                                minWidth: '18px',
-                                                height: '18px',
-                                                border: '1px solid #334155',
-                                                textAlign: 'center',
-                                                padding: 0
-                                              }}
-                                            >
-                                              {/* Empty checkbox cell */}
-                                            </td>
-                                            <td
-                                              style={{
-                                                width: 'auto',
-                                                whiteSpace: 'nowrap',
-                                                padding: '1px 8px',
-                                                border: '1px solid #334155',
-                                                fontSize: '12px',
-                                                lineHeight: '1.25',
-                                                color: '#1e293b'
-                                              }}
-                                            >
-                                              {opt}
-                                            </td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
+                                      {options.map((opt, rowIdx) => (
+                                        <span
+                                          key={rowIdx}
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'stretch',
+                                            borderBottom: rowIdx < options.length - 1 ? '1px solid #334155' : 'none'
+                                          }}
+                                        >
+                                          <span
+                                            style={{
+                                              width: '20px',
+                                              minWidth: '20px',
+                                              borderRight: '1px solid #334155',
+                                              display: 'inline-block'
+                                            }}
+                                          >
+                                            {' '}
+                                          </span>
+                                          <span
+                                            style={{
+                                              padding: '2px 8px',
+                                              whiteSpace: 'nowrap',
+                                              color: '#1e293b'
+                                            }}
+                                          >
+                                            {opt}
+                                          </span>
+                                        </span>
+                                      ))}
+                                    </span>
                                   );
                                 }
                                 return null;
