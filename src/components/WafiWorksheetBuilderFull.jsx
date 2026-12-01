@@ -4122,8 +4122,39 @@ export function WafiWorksheetBuilder({
       } else if (section.type === 'mcq') {
         return { id, prompt: line, options: ['Option A', 'Option B'], answer: 'a' };
       } else if (section.type === 'matching') {
-        const parts = line.split('|');
-        return { id, left: parts[0]?.trim() || '', right: parts[1]?.trim() || '', answer: '1 - a' };
+        let left = '';
+        let right = '';
+        
+        // Priority 1: Pipe '|'
+        if (line.includes('|')) {
+          const idx = line.indexOf('|');
+          left = line.slice(0, idx).trim();
+          right = line.slice(idx + 1).trim();
+        }
+        // Priority 2: Tab '\t+'
+        else if (line.includes('\t')) {
+          const parts = line.split(/\t+/);
+          left = parts[0].trim();
+          right = parts.slice(1).join(' ').trim();
+        }
+        // Priority 3: 2 or more spaces '  +'
+        else if (/ {2,}/.test(line)) {
+          const match = line.match(/^(.*?)\s{2,}(.+)$/);
+          if (match) {
+            left = match[1].trim();
+            right = match[2].trim();
+          } else {
+            left = line.trim();
+            right = '';
+          }
+        }
+        // Fallback
+        else {
+          left = line.trim();
+          right = '';
+        }
+        
+        return { id, left, right, answer: '1 - a' };
       } else if (section.type === 'word_meaning') {
         const parts = line.split('|');
         return { id, word: parts[0]?.trim() || '', meaning: parts[1]?.trim() || '', sentence: '' };
@@ -7195,7 +7226,7 @@ export function WafiWorksheetBuilder({
                 {bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'tick_sentence'
                   ? 'One pair per line (format: "Sentence A | Sentence B")'
                   : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'matching'
-                  ? 'One pair per line (format: "A | B")'
+                  ? 'One pair per line (separated by Tab, multiple spaces, or "|")'
                   : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'word_meaning'
                   ? 'One word per line (format: "Word | Meaning")'
                   : bulkModalSectionId && worksheet.sections.find(s => s.id === bulkModalSectionId)?.type === 'word_meaning_only'
