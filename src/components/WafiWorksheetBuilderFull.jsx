@@ -7336,7 +7336,7 @@ export function WafiWorksheetBuilder({
       {/* BULK PASTE MODAL */}
       {bulkModalSectionId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="rounded-xl bg-white shadow-xl w-full max-w-md mx-auto overflow-hidden">
+          <div className="rounded-xl bg-white shadow-xl w-[92vw] max-w-3xl mx-auto overflow-hidden">
             <div className="border-b border-slate-200 px-6 py-4">
               <h2 className="text-lg font-bold text-slate-900">Bulk Paste Items</h2>
               <p className="text-xs text-slate-600 mt-1">
@@ -7361,7 +7361,8 @@ export function WafiWorksheetBuilder({
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
                 placeholder="Paste items here (one per line)..."
-                className="w-full h-48 rounded border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                rows={18}
+                className="w-full min-h-[400px] h-[45vh] rounded border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none resize-none"
               />
             </div>
             <div className="flex gap-2 border-t border-slate-200 px-6 py-4">
