@@ -5149,7 +5149,7 @@ export function WafiWorksheetBuilder({
                     Language & Vocab
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {['word_meaning_only', 'make_sentence', 'passage_cloze', 'tick_sentence'].map((typeId) => {
+                    {['word_meaning_only', 'make_sentence', 'passage_cloze', 'tick_sentence', 'inline_choice'].map((typeId) => {
                       const type = SECTION_TYPES.find((t) => t.id === typeId);
                       const Icon = type?.icon;
                       return (
@@ -5764,7 +5764,7 @@ export function WafiWorksheetBuilder({
                           </div>
                         )}
 
-                        {!['matching', 'word_meaning', 'word_meaning_only', 'make_sentence', 'mcq', 'math_box', 'passage_cloze', 'tick_sentence', 'math_vertical', 'math_missing_digit'].includes(section.type) && (
+                        {!['matching', 'word_meaning', 'word_meaning_only', 'make_sentence', 'mcq', 'math_box', 'passage_cloze', 'tick_sentence', 'inline_choice', 'math_vertical', 'math_missing_digit'].includes(section.type) && (
                           <textarea
                             id={section.type === 'fill_blanks' ? `prompt-fb-${item.id}` : undefined}
                             placeholder={
