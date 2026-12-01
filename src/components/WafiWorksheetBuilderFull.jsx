@@ -294,7 +294,7 @@ export function paginateWorksheet(worksheet) {
         isContinuation: false,
         items: []
       });
-      remainingMm -= sectionHeaderMm + 4;
+      remainingMm -= sectionHeaderMm + 4 + (Number(section.bottomSpace) || 0) * PX_TO_MM;
       continue;
     }
 
@@ -302,7 +302,8 @@ export function paginateWorksheet(worksheet) {
       const totalMatchingMm =
         sectionHeaderMm +
         section.items.reduce((sum, it) => sum + estimateItemHeightMm(section.type, it), 0) +
-        4;
+        4 +
+        (Number(section.bottomSpace) || 0) * PX_TO_MM;
       if (remainingMm < totalMatchingMm && currentPage.sections.length > 0) {
         pushNewPage();
       }
@@ -369,6 +370,7 @@ export function paginateWorksheet(worksheet) {
         });
 
         pageUsedSecMm += 4; // SEC_GAP_MM
+        pageUsedSecMm += (Number(section.bottomSpace) || 0) * PX_TO_MM;
         remainingMm -= pageUsedSecMm;
 
         if (itemIdx < section.items.length) {
@@ -480,6 +482,7 @@ export function paginateWorksheet(worksheet) {
       });
 
       remainingMm -= 4;
+      remainingMm -= (Number(section.bottomSpace) || 0) * PX_TO_MM;
       isContinuation = true;
     }
   }
@@ -545,7 +548,7 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
 
     // Empty section
     if (!sec.items || sec.items.length === 0) {
-      const sectionTotalMm = normalHeaderMm + SEC_GAP_MM;
+      const sectionTotalMm = normalHeaderMm + SEC_GAP_MM + (Number(sec.bottomSpace) || 0) * PX_TO_MM;
       if (currentUsedMm + sectionTotalMm > TARGET_INTERIOR_MM && currentPage.sections.length > 0) {
         pushNewPage();
       }
@@ -570,7 +573,7 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
         const mb = (parseFloat(style.marginBottom) || 0) * PX_TO_MM;
         atomicMm = mt + rectH + mb;
       }
-      const sectionTotalMm = normalHeaderMm + atomicMm + SEC_GAP_MM;
+      const sectionTotalMm = normalHeaderMm + atomicMm + SEC_GAP_MM + (Number(sec.bottomSpace) || 0) * PX_TO_MM;
 
       if (currentUsedMm + sectionTotalMm > TARGET_INTERIOR_MM && currentPage.sections.length > 0) {
         pushNewPage();
@@ -660,6 +663,7 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
         });
 
         pageUsedSecMm += SEC_GAP_MM;
+        pageUsedSecMm += (Number(sec.bottomSpace) || 0) * PX_TO_MM;
         currentUsedMm += pageUsedSecMm;
 
         if (itemIdx < sec.items.length) {
@@ -740,6 +744,7 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
         });
 
         pageUsedSecMm += SEC_GAP_MM;
+        pageUsedSecMm += (Number(sec.bottomSpace) || 0) * PX_TO_MM;
         currentUsedMm += pageUsedSecMm;
 
         if (itemIdx < sec.items.length) {
@@ -795,6 +800,7 @@ export function measureAndPaginate(container, sheet, showHeader = true) {
       });
 
       pageUsedSecMm += SEC_GAP_MM;
+      pageUsedSecMm += (Number(sec.bottomSpace) || 0) * PX_TO_MM;
       currentUsedMm += pageUsedSecMm;
 
       if (itemIdx < sec.items.length) {
@@ -2625,7 +2631,8 @@ export function WafiWorksheetBuilder({
       id: newSectionId,
       type: typeId,
       title: defaultTitle,
-      items: []
+      items: [],
+      bottomSpace: 0
     };
     setWorksheet((prev) => ({
       ...prev,
@@ -3634,6 +3641,9 @@ export function WafiWorksheetBuilder({
           }
 
           y += 3.5;
+
+          // Add extra bottom space for this section
+          y += (Number(section.bottomSpace) || 0) * PX_TO_MM;
         });
 
         // Page Number Footer with Subject — Chapter (Only if multi-page)
@@ -5243,6 +5253,33 @@ export function WafiWorksheetBuilder({
                           className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
                         />
                       </div>
+                      <div className="flex items-center gap-2 mt-4">
+                        <label className="text-xs font-semibold text-slate-600">Space Below (px):</label>
+                        <div className="flex gap-1">
+                          {[0, 20, 40, 60, 80].map(val => (
+                            <button
+                              key={val}
+                              onClick={() => updateSection(section.id, { bottomSpace: val })}
+                              className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                                (section.bottomSpace || 0) === val
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {val}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          step="5"
+                          value={section.bottomSpace || 0}
+                          onChange={(e) => updateSection(section.id, { bottomSpace: Math.max(0, Number(e.target.value)) })}
+                          className="w-16 rounded border border-slate-300 px-2 py-1 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          placeholder="0"
+                        />
+                      </div>
                       {section.type === 'short_qa' && (
                         <div className="flex items-center gap-2 mt-4">
                           <label className="text-xs font-semibold text-slate-600">Answer Label:</label>
@@ -6167,7 +6204,11 @@ export function WafiWorksheetBuilder({
               )}
 
               {(worksheet.sections || []).map((section, secIdx) => (
-                <section key={section.id || secIdx} className="mb-5">
+                <section 
+                  key={section.id || secIdx} 
+                  className="mb-5"
+                  style={{ marginBottom: `${16 + (Number(section.bottomSpace) || 0)}px` }}
+                >
                   {/* Normal Section Header */}
                   <div data-measure-section-header={secIdx} className="border-b border-slate-400">
                     <h4 className="text-base font-bold">
@@ -6872,7 +6913,11 @@ export function WafiWorksheetBuilder({
                     )}
 
                     {page.sections.map((section) => (
-                      <section key={section.id} className="mb-5">
+                      <section 
+                        key={section.id} 
+                        className="mb-5"
+                        style={{ marginBottom: `${16 + (Number(section.bottomSpace) || 0)}px` }}
+                      >
                         <div className="border-b border-slate-400">
                           <h4 className="text-base font-bold">
                             {section.title}
