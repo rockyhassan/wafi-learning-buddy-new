@@ -4129,7 +4129,7 @@ export function WafiWorksheetBuilder({
           s.type === 'true_false'
             ? { id: newId, prompt: 'Question here...', answer: 'True' }
             : s.type === 'matching'
-            ? { id: newId, left: 'Left item', right: 'Right item', answer: '1 - a' }
+            ? { id: newId, left: 'Left item', right: 'Right item', answer: '' }
             : s.type === 'word_meaning'
             ? { id: newId, word: 'word', meaning: 'definition', sentence: 'example' }
             : s.type === 'word_meaning_only'
@@ -4218,7 +4218,7 @@ export function WafiWorksheetBuilder({
           right = '';
         }
         
-        return { id, left, right, answer: '1 - a' };
+        return { id, left, right, answer: '' };
       } else if (section.type === 'word_meaning') {
         const parts = line.split('|');
         return { id, word: parts[0]?.trim() || '', meaning: parts[1]?.trim() || '', sentence: '' };
