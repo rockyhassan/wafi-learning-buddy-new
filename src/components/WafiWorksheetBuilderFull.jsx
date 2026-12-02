@@ -77,20 +77,35 @@ export const PX_TO_MM = 25.4 / 96;
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
- * Parse text with **bold** inline formatting into segments
- * Returns array of { text: string, bold: boolean }
+ * Parse text with **bold** and ++underline++ inline formatting into segments
+ * Returns array of { text: string, bold?: boolean, underline?: boolean }
  */
-export function parseBoldText(text) {
+export function parseFormattedText(text) {
   if (!text) return [];
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  // Split on both **bold** and ++underline++ patterns
+  const parts = text.split(/(\*\*[^*]+\*\*|\+\+[^+]+\+\+)/g);
   return parts
     .map(part => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return { text: part.slice(2, -2), bold: true };
       }
-      return { text: part, bold: false };
+      if (part.startsWith('++') && part.endsWith('++')) {
+        return { text: part.slice(2, -2), underline: true };
+      }
+      return { text: part };
     })
     .filter(p => p.text);
+}
+
+/**
+ * Backward compatibility wrapper for parseBoldText
+ * Returns array of { text: string, bold: boolean }
+ */
+export function parseBoldText(text) {
+  return parseFormattedText(text).map(seg => ({
+    text: seg.text,
+    bold: seg.bold || false
+  }));
 }
 
 /**
@@ -2948,8 +2963,8 @@ export function WafiWorksheetBuilder({
             let refLineStart = MARGIN_LEFT + refBoxPadding;
             let refLineYEnd = refLineY;
 
-            // Parse and render reference note with bold formatting
-            const refParts = parseBoldText(section.referenceNote);
+            // Parse and render reference note with bold and underline formatting
+            const refParts = parseFormattedText(section.referenceNote);
 
             refParts.forEach((segment) => {
               const textLines = segment.text.split(/\n/);
@@ -2972,6 +2987,17 @@ export function WafiWorksheetBuilder({
 
                   ctx.fillStyle = '#020617';
                   ctx.fillText(w, refLineStart, refLineY);
+
+                  // Draw underline if needed
+                  if (segment.underline) {
+                    ctx.strokeStyle = '#020617';
+                    ctx.lineWidth = 0.4;
+                    ctx.beginPath();
+                    ctx.moveTo(refLineStart, refLineY + 0.6);
+                    ctx.lineTo(refLineStart + wW, refLineY + 0.6);
+                    ctx.stroke();
+                  }
+
                   refLineStart += wW;
                 });
               });
@@ -3003,7 +3029,6 @@ export function WafiWorksheetBuilder({
               let cursorX = textStartX;
 
               const tokens = (item.prompt || '').split(/(_+)/g);
-              ctx.font = `400 4.0px ${fontStack}`;
 
               tokens.forEach((tok) => {
                 if (/^_+$/.test(tok)) {
@@ -3024,18 +3049,43 @@ export function WafiWorksheetBuilder({
                   ctx.stroke();
                   cursorX += blankWidth;
                 } else if (tok) {
-                  const words = tok.split(/(\s+)/);
-                  words.forEach((w) => {
-                    if (!w) return;
-                    const wWidth = ctx.measureText(w).width;
-                    if (cursorX + wWidth > maxLineX && w.trim()) {
-                      y += 10.5;
-                      cursorX = textStartX;
-                    }
-                    if (!(cursorX === textStartX && !w.trim())) {
-                      ctx.fillText(w, cursorX, y);
-                      cursorX += wWidth;
-                    }
+                  // Parse formatted text (++underline++ and **bold**)
+                  const formattedSegments = parseFormattedText(tok);
+                  
+                  formattedSegments.forEach((segment) => {
+                    const words = segment.text.split(/(\s+)/);
+                    words.forEach((w) => {
+                      if (!w) return;
+                      
+                      // Apply formatting: bold and/or underline
+                      const isBold = segment.bold;
+                      const isUnderline = segment.underline;
+                      
+                      // Set font weight
+                      ctx.font = `${isBold ? 700 : 400} 4.0px ${fontStack}`;
+                      
+                      const wWidth = ctx.measureText(w).width;
+                      if (cursorX + wWidth > maxLineX && w.trim()) {
+                        y += 10.5;
+                        cursorX = textStartX;
+                      }
+                      if (!(cursorX === textStartX && !w.trim())) {
+                        ctx.fillStyle = '#020617';
+                        ctx.fillText(w, cursorX, y);
+                        
+                        // Draw underline if needed
+                        if (isUnderline) {
+                          ctx.strokeStyle = '#020617';
+                          ctx.lineWidth = 0.4;
+                          ctx.beginPath();
+                          ctx.moveTo(cursorX, y + 1.2);
+                          ctx.lineTo(cursorX + wWidth, y + 1.2);
+                          ctx.stroke();
+                        }
+                        
+                        cursorX += wWidth;
+                      }
+                    });
                   });
                 }
               });
@@ -3377,8 +3427,8 @@ export function WafiWorksheetBuilder({
                 const refBoxLineHeight = 5.2;
                 const refBoxStartY = y;
                 
-                // Parse and render reference passage with bold formatting
-                const refParts = parseBoldText(referencePassage);
+                // Parse and render reference passage with bold and underline formatting
+                const refParts = parseFormattedText(referencePassage);
                 let refLineStart = MARGIN_LEFT + refBoxPadding;
                 let refLineY = y + refBoxPadding;
                 let refLineYEnd = refLineY;
@@ -3402,6 +3452,17 @@ export function WafiWorksheetBuilder({
                       }
                       ctx.fillStyle = '#020617';
                       ctx.fillText(w, refLineStart, refLineY);
+
+                      // Draw underline if needed
+                      if (segment.underline) {
+                        ctx.strokeStyle = '#020617';
+                        ctx.lineWidth = 0.4;
+                        ctx.beginPath();
+                        ctx.moveTo(refLineStart, refLineY + 0.6);
+                        ctx.lineTo(refLineStart + wW, refLineY + 0.6);
+                        ctx.stroke();
+                      }
+
                       refLineStart += wW;
                     });
                   });
@@ -3425,13 +3486,14 @@ export function WafiWorksheetBuilder({
               ctx.textAlign = 'left';
 
               if (hasBrackets) {
-                // Render with bracket choices
+                // Render with bracket choices and inline formatting (bold/underline)
+                // First split on bracket regex to get structural parts
                 const bracketRegex = /(\(\s*[^/]+\s*\/\s*[^)]+\s*\))/g;
-                const parts = passage.split(bracketRegex);
+                const bracketParts = passage.split(bracketRegex);
                 let lineStart = MARGIN_LEFT;
                 let lineY = y;
 
-                parts.forEach((part) => {
+                bracketParts.forEach((part) => {
                   if (!part) return;
 
                   if (/^\(\s*[^/]+\s*\/\s*[^)]+\s*\)$/.test(part)) {
@@ -3449,31 +3511,46 @@ export function WafiWorksheetBuilder({
                     ctx.fillText(part, lineStart + 1.5, lineY);
                     lineStart += brackW + 1;
                   } else {
-                    // Regular text
-                    const words = part.split(/(\s+)/);
-                    words.forEach((w) => {
-                      if (!w) return;
-                      const wW = ctx.measureText(w).width;
-                      if (lineStart + wW > maxWidth && w.trim()) {
-                        lineY += 5.8;
-                        lineStart = MARGIN_LEFT;
-                      }
-                      ctx.font = `400 3.8px ${fontStack}`;
-                      ctx.fillStyle = '#020617';
-                      ctx.fillText(w, lineStart, lineY);
-                      lineStart += wW;
+                    // Regular text with potential formatting
+                    const formattedSegments = parseFormattedText(part);
+                    formattedSegments.forEach((seg) => {
+                      const words = seg.text.split(/(\s+)/);
+                      words.forEach((w) => {
+                        if (!w) return;
+                        const fontWeight = seg.bold ? '600' : '400';
+                        ctx.font = `${fontWeight} 3.8px ${fontStack}`;
+                        const wW = ctx.measureText(w).width;
+                        if (lineStart + wW > maxWidth && w.trim()) {
+                          lineY += 5.8;
+                          lineStart = MARGIN_LEFT;
+                        }
+                        ctx.fillStyle = '#020617';
+                        ctx.fillText(w, lineStart, lineY);
+
+                        // Draw underline if needed
+                        if (seg.underline) {
+                          ctx.strokeStyle = '#020617';
+                          ctx.lineWidth = 0.4;
+                          ctx.beginPath();
+                          ctx.moveTo(lineStart, lineY + 0.6);
+                          ctx.lineTo(lineStart + wW, lineY + 0.6);
+                          ctx.stroke();
+                        }
+
+                        lineStart += wW;
+                      });
                     });
                   }
                 });
                 y = lineY + 5.8;
               } else if (hasBlanks) {
-                // Render with underline blanks
+                // Render with underline blanks and inline formatting (bold/underline)
                 const blankRegex = /(_+)/g;
-                const parts = passage.split(blankRegex);
+                const blankParts = passage.split(blankRegex);
                 let lineStart = MARGIN_LEFT;
                 let lineY = y;
 
-                parts.forEach((part) => {
+                blankParts.forEach((part) => {
                   if (!part) return;
 
                   if (/^_+$/.test(part)) {
@@ -3491,30 +3568,72 @@ export function WafiWorksheetBuilder({
                     ctx.stroke();
                     lineStart += blankW + 1;
                   } else {
-                    // Regular text
-                    const words = part.split(/(\s+)/);
-                    words.forEach((w) => {
-                      if (!w) return;
-                      const wW = ctx.measureText(w).width;
-                      if (lineStart + wW > maxWidth && w.trim()) {
-                        lineY += 5.8;
-                        lineStart = MARGIN_LEFT;
-                      }
-                      ctx.fillStyle = '#020617';
-                      ctx.font = `400 3.8px ${fontStack}`;
-                      ctx.fillText(w, lineStart, lineY);
-                      lineStart += wW;
+                    // Regular text with potential formatting
+                    const formattedSegments = parseFormattedText(part);
+                    formattedSegments.forEach((seg) => {
+                      const words = seg.text.split(/(\s+)/);
+                      words.forEach((w) => {
+                        if (!w) return;
+                        const fontWeight = seg.bold ? '600' : '400';
+                        ctx.font = `${fontWeight} 3.8px ${fontStack}`;
+                        const wW = ctx.measureText(w).width;
+                        if (lineStart + wW > maxWidth && w.trim()) {
+                          lineY += 5.8;
+                          lineStart = MARGIN_LEFT;
+                        }
+                        ctx.fillStyle = '#020617';
+                        ctx.fillText(w, lineStart, lineY);
+
+                        // Draw underline if needed
+                        if (seg.underline) {
+                          ctx.strokeStyle = '#020617';
+                          ctx.lineWidth = 0.4;
+                          ctx.beginPath();
+                          ctx.moveTo(lineStart, lineY + 0.6);
+                          ctx.lineTo(lineStart + wW, lineY + 0.6);
+                          ctx.stroke();
+                        }
+
+                        lineStart += wW;
+                      });
                     });
                   }
                 });
                 y = lineY + 5.8;
               } else {
-                // Plain text (just in case)
-                const passageLines = wrapTextLines(ctx, passage, CONTENT_W);
-                passageLines.forEach((line) => {
-                  ctx.fillText(line, MARGIN_LEFT, y);
-                  y += 5.8;
+                // Plain text with potential inline formatting (bold/underline)
+                const formattedSegments = parseFormattedText(passage);
+                let lineStart = MARGIN_LEFT;
+                let lineY = y;
+
+                formattedSegments.forEach((seg) => {
+                  const words = seg.text.split(/(\s+)/);
+                  words.forEach((w) => {
+                    if (!w) return;
+                    const fontWeight = seg.bold ? '600' : '400';
+                    ctx.font = `${fontWeight} 3.8px ${fontStack}`;
+                    const wW = ctx.measureText(w).width;
+                    if (lineStart + wW > maxWidth && w.trim()) {
+                      lineY += 5.8;
+                      lineStart = MARGIN_LEFT;
+                    }
+                    ctx.fillStyle = '#020617';
+                    ctx.fillText(w, lineStart, lineY);
+
+                    // Draw underline if needed
+                    if (seg.underline) {
+                      ctx.strokeStyle = '#020617';
+                      ctx.lineWidth = 0.4;
+                      ctx.beginPath();
+                      ctx.moveTo(lineStart, lineY + 0.6);
+                      ctx.lineTo(lineStart + wW, lineY + 0.6);
+                      ctx.stroke();
+                    }
+
+                    lineStart += wW;
+                  });
                 });
+                y = lineY + 5.8;
               }
               y += 3;
             });
@@ -6644,9 +6763,14 @@ export function WafiWorksheetBuilder({
                   {/* Reference Note (if present) */}
                   {section.referenceNote?.trim() && (
                     <div className="border border-slate-200 bg-slate-50 rounded px-3 py-2 my-2 text-sm leading-relaxed">
-                      {parseBoldText(section.referenceNote).map((segment, sIdx) =>
-                        segment.bold ? (
-                          <strong key={sIdx}>{segment.text}</strong>
+                      {parseFormattedText(section.referenceNote).map((segment, sIdx) =>
+                        segment.bold || segment.underline ? (
+                          <span
+                            key={sIdx}
+                            className={`${segment.bold ? 'font-bold' : ''} ${segment.underline ? 'underline' : ''}`}
+                          >
+                            {segment.text}
+                          </span>
                         ) : (
                           <span key={sIdx}>{segment.text}</span>
                         )
@@ -6680,12 +6804,36 @@ export function WafiWorksheetBuilder({
                                       className="inline-block border-b-2 border-slate-900 mx-1 align-baseline"
                                     />
                                   ) : (
-                                    <span key={pIdx}>{part}</span>
+                                    <span key={pIdx}>
+                                      {parseFormattedText(part).map((seg, segIdx) => (
+                                        <span
+                                          key={segIdx}
+                                          style={{
+                                            fontWeight: seg.bold ? 700 : 'inherit',
+                                            textDecoration: seg.underline ? 'underline' : 'none'
+                                          }}
+                                        >
+                                          {seg.text}
+                                        </span>
+                                      ))}
+                                    </span>
                                   )
                                 )}
                               </span>
                             ) : (
-                              <span className="leading-[2.6]">{item.prompt}</span>
+                              <span className="leading-[2.6]">
+                                {parseFormattedText(item.prompt).map((seg, segIdx) => (
+                                  <span
+                                    key={segIdx}
+                                    style={{
+                                      fontWeight: seg.bold ? 700 : 'inherit',
+                                      textDecoration: seg.underline ? 'underline' : 'none'
+                                    }}
+                                  >
+                                    {seg.text}
+                                  </span>
+                                ))}
+                              </span>
                             )}
                           </li>
                         );
@@ -6954,11 +7102,14 @@ export function WafiWorksheetBuilder({
                           >
                             {item.referencePassage?.trim() && (
                               <div className="border border-slate-300 bg-slate-50/60 rounded px-3.5 py-2.5 mb-3 text-[13.5px] leading-relaxed">
-                                {parseBoldText(item.referencePassage).map((segment, sIdx) =>
-                                  segment.bold ? (
-                                    <strong key={sIdx} className="font-bold">
+                                {parseFormattedText(item.referencePassage).map((segment, sIdx) =>
+                                  segment.bold || segment.underline ? (
+                                    <span
+                                      key={sIdx}
+                                      className={`${segment.bold ? 'font-bold' : ''} ${segment.underline ? 'underline' : ''}`}
+                                    >
                                       {segment.text}
-                                    </strong>
+                                    </span>
                                   ) : (
                                     <span key={sIdx}>{segment.text}</span>
                                   )
@@ -7375,9 +7526,14 @@ export function WafiWorksheetBuilder({
                         {/* Reference Note (if present) */}
                         {section.referenceNote?.trim() && (
                           <div className="border border-slate-200 bg-slate-50 rounded px-3 py-2 my-2 text-sm leading-relaxed">
-                            {parseBoldText(section.referenceNote).map((segment, sIdx) =>
-                              segment.bold ? (
-                                <strong key={sIdx}>{segment.text}</strong>
+                            {parseFormattedText(section.referenceNote).map((segment, sIdx) =>
+                              segment.bold || segment.underline ? (
+                                <span
+                                  key={sIdx}
+                                  className={`${segment.bold ? 'font-bold' : ''} ${segment.underline ? 'underline' : ''}`}
+                                >
+                                  {segment.text}
+                                </span>
                               ) : (
                                 <span key={sIdx}>{segment.text}</span>
                               )
@@ -7410,12 +7566,36 @@ export function WafiWorksheetBuilder({
                                             className="inline-block border-b-2 border-slate-900 mx-1 align-baseline"
                                           />
                                         ) : (
-                                          <span key={pIdx}>{part}</span>
+                                          <span key={pIdx}>
+                                            {parseFormattedText(part).map((seg, segIdx) => (
+                                              <span
+                                                key={segIdx}
+                                                style={{
+                                                  fontWeight: seg.bold ? 700 : 'inherit',
+                                                  textDecoration: seg.underline ? 'underline' : 'none'
+                                                }}
+                                              >
+                                                {seg.text}
+                                              </span>
+                                            ))}
+                                          </span>
                                         )
                                       )}
                                     </span>
                                   ) : (
-                                    <span className="leading-[2.6]">{item.prompt}</span>
+                                    <span className="leading-[2.6]">
+                                      {parseFormattedText(item.prompt).map((seg, segIdx) => (
+                                        <span
+                                          key={segIdx}
+                                          style={{
+                                            fontWeight: seg.bold ? 700 : 'inherit',
+                                            textDecoration: seg.underline ? 'underline' : 'none'
+                                          }}
+                                        >
+                                          {seg.text}
+                                        </span>
+                                      ))}
+                                    </span>
                                   )}
                                 </li>
                               );
@@ -7824,11 +8004,14 @@ export function WafiWorksheetBuilder({
                                 <div key={item.id} className="mb-4">
                                   {item.referencePassage?.trim() && (
                                     <div className="border border-slate-300 bg-slate-50/60 rounded px-3.5 py-2.5 mb-3 text-[13.5px] leading-relaxed">
-                                      {parseBoldText(item.referencePassage).map((segment, sIdx) =>
-                                        segment.bold ? (
-                                          <strong key={sIdx} className="font-bold">
+                                      {parseFormattedText(item.referencePassage).map((segment, sIdx) =>
+                                        segment.bold || segment.underline ? (
+                                          <span
+                                            key={sIdx}
+                                            className={`${segment.bold ? 'font-bold' : ''} ${segment.underline ? 'underline' : ''}`}
+                                          >
                                             {segment.text}
-                                          </strong>
+                                          </span>
                                         ) : (
                                           <span key={sIdx}>{segment.text}</span>
                                         )
