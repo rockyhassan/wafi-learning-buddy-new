@@ -5241,8 +5241,9 @@ export function WafiWorksheetBuilder({
               {worksheet.sections.map((section) =>
                 section.id === activeTab ? (
                   <div key={section.id} className="rounded-lg border border-slate-200 p-4">
-                    <div className="mb-4 flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                      <div className="flex-1">
+                    {/* Row 1: Section Title + Delete Button */}
+                    <div className="mb-4 flex items-center gap-3 border-b border-slate-200 pb-3 width-full">
+                      <div className="flex-1" style={{ minWidth: 0 }}>
                         <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
                           Section Title
                         </label>
@@ -5253,85 +5254,90 @@ export function WafiWorksheetBuilder({
                           className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
                         />
                       </div>
-                      <div className="flex items-center gap-2 mt-4">
-                        <label className="text-xs font-semibold text-slate-600">Space Below (px):</label>
-                        <div className="flex gap-1">
-                          {[0, 20, 40, 60, 80].map(val => (
-                            <button
-                              key={val}
-                              onClick={() => updateSection(section.id, { bottomSpace: val })}
-                              className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
-                                (section.bottomSpace || 0) === val
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                              }`}
-                            >
-                              {val}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          type="number"
-                          min="0"
-                          step="5"
-                          value={section.bottomSpace || 0}
-                          onChange={(e) => updateSection(section.id, { bottomSpace: Math.max(0, Number(e.target.value)) })}
-                          className="w-16 rounded border border-slate-300 px-2 py-1 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-                          placeholder="0"
-                        />
-                      </div>
-                      {section.type === 'short_qa' && (
-                        <div className="flex items-center gap-2 mt-4">
-                          <label className="text-xs font-semibold text-slate-600">Answer Label:</label>
-                          <div className="flex gap-1">
-                            {[
-                              { value: 'Ans:', label: 'Ans:' },
-                              { value: 'উত্তর:', label: 'উত্তর:' },
-                              { value: '', label: 'None' }
-                            ].map(opt => (
-                              <button
-                                key={opt.value}
-                                onClick={() => updateSection(section.id, { answerLabel: opt.value })}
-                                className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
-                                  (section.answerLabel !== undefined ? section.answerLabel : 'Ans:') === opt.value
-                                    ? 'bg-indigo-600 text-white'
-                                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {section.type === 'math_vertical' && (
-                        <div className="flex items-center gap-2 mt-4">
-                          <label className="text-xs font-semibold text-slate-600">Grid Cols:</label>
-                          <div className="flex gap-1">
-                            {[2, 3].map(cols => (
-                              <button
-                                key={cols}
-                                onClick={() => updateSection(section.id, { columnsPerRow: cols })}
-                                className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
-                                  (section.columnsPerRow || 3) === cols
-                                    ? 'bg-indigo-600 text-white'
-                                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                {cols}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                       <button
                         onClick={() => deleteSection(section.id)}
-                        className="rounded-lg border border-red-200 p-2 text-red-600 hover:bg-red-50 mt-4 transition-colors"
+                        className="rounded-lg border border-red-200 p-2 text-red-600 hover:bg-red-50 transition-colors flex-shrink-0"
                         title="Delete this section"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
+
+                    {/* Row 2: Space Below Control */}
+                    <div className="mb-4 flex flex-wrap items-center gap-2" style={{ marginTop: '10px' }}>
+                      <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Space Below (px):</label>
+                      <div className="flex gap-1">
+                        {[0, 20, 40, 60, 80].map(val => (
+                          <button
+                            key={val}
+                            onClick={() => updateSection(section.id, { bottomSpace: val })}
+                            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                              (section.bottomSpace || 0) === val
+                                ? 'bg-indigo-600 text-white'
+                                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {val}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        step="5"
+                        value={section.bottomSpace || 0}
+                        onChange={(e) => updateSection(section.id, { bottomSpace: Math.max(0, Number(e.target.value)) })}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                        placeholder="0"
+                        style={{ width: '64px' }}
+                      />
+                    </div>
+
+                    {/* Row 3: Answer Label or Grid Cols (Conditional) */}
+                    {section.type === 'short_qa' && (
+                      <div className="flex flex-wrap items-center gap-2" style={{ marginTop: '8px' }}>
+                        <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Answer Label:</label>
+                        <div className="flex gap-1">
+                          {[
+                            { value: 'Ans:', label: 'Ans:' },
+                            { value: 'উত্তর:', label: 'উত্তর:' },
+                            { value: '', label: 'None' }
+                          ].map(opt => (
+                            <button
+                              key={opt.value}
+                              onClick={() => updateSection(section.id, { answerLabel: opt.value })}
+                              className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                                (section.answerLabel !== undefined ? section.answerLabel : 'Ans:') === opt.value
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {section.type === 'math_vertical' && (
+                      <div className="flex flex-wrap items-center gap-2" style={{ marginTop: '8px' }}>
+                        <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Grid Cols:</label>
+                        <div className="flex gap-1">
+                          {[2, 3].map(cols => (
+                            <button
+                              key={cols}
+                              onClick={() => updateSection(section.id, { columnsPerRow: cols })}
+                              className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                                (section.columnsPerRow || 3) === cols
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {cols}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Column Header Editor for word_meaning_only and make_sentence */}
                     {(section.type === 'word_meaning_only' || section.type === 'make_sentence') && (
