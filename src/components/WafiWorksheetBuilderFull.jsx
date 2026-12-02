@@ -47,7 +47,8 @@ const SECTION_TYPES = [
   { id: 'math_missing_digit', label: 'Missing Digit Math', icon: Calculator },
   { id: 'passage_cloze', label: 'Passage / Cloze', icon: BookMarked },
   { id: 'tick_sentence', label: 'Tick Correct Sentence', icon: CheckSquare },
-  { id: 'inline_choice', label: 'Inline Tick Boxes', icon: CheckSquare }
+  { id: 'inline_choice', label: 'Inline Tick Boxes', icon: CheckSquare },
+  { id: 'passage_split_box', label: 'Passage (Split-Box)', icon: BookMarked }
 ];
 
 // --- Starter Textbook Chapter (Works 100% Offline) ---
@@ -128,6 +129,15 @@ export function estimateItemHeightMm(sectionType, item) {
       const boxCount = (item.sentence || '').match(/\[[^\]]+\]/g)?.length || 0;
       const inlineBoxHeight = boxCount > 0 ? 11.5 : 0;
       return wrappedLines * 5.7 + inlineBoxHeight + 3.5;
+    }
+    case 'passage_split_box': {
+      // Passage with inline [option1 | option2] boxes (single-row horizontal)
+      const passageLen = (item.passage || '').length;
+      const wrappedLines = Math.max(1, Math.ceil(passageLen / 76));
+      // Single-row boxes are ~4-5mm height, much shorter than 2-row vertical boxes
+      const boxCount = (item.passage || '').match(/\[[^\]]+\]/g)?.length || 0;
+      const inlineBoxHeight = boxCount > 0 ? 4.5 : 0;
+      return wrappedLines * 7.8 + inlineBoxHeight + 2;
     }
     default:
       return wrappedTextLines * 5.5 + 5;
@@ -1167,6 +1177,23 @@ export function resolveSolvedItem(section, item, idx) {
       };
     }
 
+    case 'passage_split_box': {
+      const passage = item.passage || '';
+      const rawAns = item.answer && String(item.answer).trim();
+      const answer = rawAns || '(Not provided)';
+
+      return {
+        type,
+        itemIndex: idx,
+        question: passage,
+        passage,
+        answer,
+        displayAnswer: answer,
+        isProvided: Boolean(rawAns),
+        explanation
+      };
+    }
+
     default: {
       const rawAns = item.answer && String(item.answer).trim();
       return {
@@ -1249,6 +1276,14 @@ export function estimateSolvedItemHeightMm(section, item, idx) {
       const sentenceLines = Math.max(1, Math.ceil(sentenceLen / 85));
       const answerLines = Math.max(1, Math.ceil(answerLen / 80));
       baseHeight = sentenceLines * 4.6 + answerLines * 4.4 + 4.5;
+      break;
+    }
+    case 'passage_split_box': {
+      const passageLen = (solved.passage || '').length;
+      const answerLen = (solved.answer || '').length;
+      const passageLines = Math.max(1, Math.ceil(passageLen / 85));
+      const answerLines = Math.max(1, Math.ceil(answerLen / 80));
+      baseHeight = passageLines * 4.6 + answerLines * 4.4 + 4.5;
       break;
     }
     case 'math_vertical': {
@@ -2623,6 +2658,8 @@ export function WafiWorksheetBuilder({
     let defaultTitle;
     if (typeId === 'inline_choice') {
       defaultTitle = `${nextLetter}. Tick (✓) the correct boxes to complete the sentences.`;
+    } else if (typeId === 'passage_split_box') {
+      defaultTitle = `${nextLetter}. Fill in the split boxes with the correct option.`;
     } else {
       defaultTitle = `${nextLetter}. ${sectionConfig ? sectionConfig.label : 'New Section'}`;
     }
@@ -3640,6 +3677,140 @@ export function WafiWorksheetBuilder({
             });
           }
 
+          // 11. PASSAGE (SPLIT-BOX)
+          if (section.type === 'passage_split_box') {
+            const fontSize = 3.7;
+            const lineHeight = 7.8; // mm per text line (increased for bordered box breathing room)
+            const boxH = 4.0; // mm height for single-row box
+            
+            section.items.forEach((item, idxItem) => {
+              const passage = item.passage || '';
+              
+              // NO item number for passage_split_box - start directly with clean paragraph indent
+              // Parse passage into text and option groups
+              const parts = parseInlineChoiceSentence(passage);
+              
+              // Track current x/y position for inline rendering with first-line indent
+              let curX = MARGIN_LEFT + 7.5; // ~6-8mm first-line paragraph indent (no item number)
+              let curY = y;
+              let maxLineHeight = lineHeight;
+              const lineItems = []; // Array of { type, content, x, y, width, height }
+              
+              // First pass: layout all segments on this line, wrapping if needed
+              for (const part of parts) {
+                if (part.type === 'text') {
+                  const words = (part.content || '').split(/\s+/).filter(w => w.length > 0);
+                  
+                  for (const word of words) {
+                    const wordW = ctx.measureText(word + ' ').width * PX_TO_MM;
+                    
+                    // Check if word fits on current line
+                    if (curX + wordW > MARGIN_LEFT + CONTENT_W && lineItems.length > 0) {
+                      // Wrap to next line
+                      curY += maxLineHeight + 2;
+                      curX = MARGIN_LEFT; // No indent on wrapped lines
+                      maxLineHeight = lineHeight;
+                    }
+                    
+                    lineItems.push({
+                      type: 'text',
+                      content: word,
+                      x: curX,
+                      y: curY,
+                      width: wordW,
+                      height: lineHeight
+                    });
+                    
+                    curX += wordW;
+                  }
+                  // Add space after text segment
+                  curX += ctx.measureText(' ').width * PX_TO_MM;
+                  
+                } else if (part.type === 'options') {
+                  const opts = part.content || [];
+                  
+                  // Compute box dimensions: horizontal cells, equal width
+                  const maxOptW = Math.max(...opts.map(o => ctx.measureText(o).width * PX_TO_MM)) + 2;
+                  const cellW = maxOptW; // Equal width for all cells
+                  const boxW = opts.length * cellW;
+                  
+                  // Check if box fits on current line
+                  if (curX + boxW > MARGIN_LEFT + CONTENT_W && lineItems.length > 0) {
+                    // Wrap to next line
+                    curY += maxLineHeight + 2;
+                    curX = MARGIN_LEFT; // No indent on wrapped lines
+                    maxLineHeight = lineHeight;
+                  }
+                  
+                  lineItems.push({
+                    type: 'options',
+                    content: opts,
+                    x: curX,
+                    y: curY,
+                    width: boxW,
+                    height: boxH,
+                    cellW
+                  });
+                  
+                  curX += boxW + 2.5; // Add spacing after box
+                  maxLineHeight = Math.max(maxLineHeight, boxH);
+                }
+              }
+              
+              // Second pass: render all segments
+              ctx.fillStyle = '#020617';
+              ctx.font = `400 ${fontSize}px ${fontStack}`;
+              ctx.textAlign = 'left';
+              
+              for (const renderItem of lineItems) {
+                if (renderItem.type === 'text') {
+                  // Draw text, vertically centered on line
+                  const textBaseline = renderItem.y + renderItem.height / 2 + 1.2;
+                  ctx.fillText(renderItem.content + ' ', renderItem.x, textBaseline);
+                  
+                } else if (renderItem.type === 'options') {
+                  const { content: opts, x: boxX, y: boxY, cellW: cW, height: bH } = renderItem;
+                  const boxW = opts.length * cW;
+                  
+                  // Draw outer box border
+                  ctx.strokeStyle = '#334155';
+                  ctx.lineWidth = 0.25;
+                  
+                  // Outer rectangle, vertically centered on text line
+                  const boxYCentered = boxY + (lineHeight - bH) / 2;
+                  ctx.strokeRect(boxX, boxYCentered, boxW, bH);
+                  
+                  // Vertical dividers between cells
+                  for (let cellIdx = 1; cellIdx < opts.length; cellIdx++) {
+                    const cellX = boxX + cellIdx * cW;
+                    ctx.beginPath();
+                    ctx.moveTo(cellX, boxYCentered);
+                    ctx.lineTo(cellX, boxYCentered + bH);
+                    ctx.stroke();
+                  }
+                  
+                  // Draw option text in cells, centered
+                  ctx.fillStyle = '#020617';
+                  ctx.font = `400 ${fontSize - 0.2}px ${fontStack}`;
+                  ctx.textAlign = 'center';
+                  
+                  for (let cellIdx = 0; cellIdx < opts.length; cellIdx++) {
+                    const optionText = opts[cellIdx];
+                    const cellX = boxX + cellIdx * cW;
+                    const cellCenterX = cellX + cW / 2;
+                    const cellCenterY = boxYCentered + bH / 2 + 1.0; // Vertically center text
+                    
+                    // Draw option text centered in cell
+                    ctx.fillText(optionText, cellCenterX, cellCenterY);
+                  }
+                }
+              }
+              
+              // Advance y to next item
+              y = curY + maxLineHeight + 5;
+            });
+          }
+
           y += 3.5;
 
           // Add extra bottom space for this section
@@ -4003,6 +4174,42 @@ export function WafiWorksheetBuilder({
                   cCtx.fillText(line, MARGIN_LEFT + 4, curY + lIdx * 4.4);
                 });
                 curY += sentenceLines.length * 4.4 + 1.0;
+                
+                // Draw answer
+                cCtx.fillStyle = '#065f46';
+                cCtx.font = `700 3.6px ${fontStack}`;
+                answerLines.forEach((line, lIdx) => {
+                  cCtx.fillText(line, MARGIN_LEFT + 4, curY + lIdx * 4.4);
+                });
+                lastContentBaseline = curY + (answerLines.length - 1) * 4.4;
+              }
+              break;
+            }
+
+            case 'passage_split_box': {
+              const headerText = `${startNum}. Fill in the split boxes:`;
+              const passageText = solved.passage;
+              const answerText = `Answer: ${solved.answer}`;
+              
+              const passageLines = wrapTextLines(cCtx, passageText, CONTENT_W - 8);
+              const answerLines = wrapTextLines(cCtx, answerText, CONTENT_W - 8);
+              
+              blockH = 4.5 + passageLines.length * 4.4 + answerLines.length * 4.4 + 3.0;
+              
+              if (!isDryRun) {
+                // Draw header
+                cCtx.fillStyle = '#0f172a';
+                cCtx.font = `600 3.7px ${fontStack}`;
+                cCtx.fillText(headerText, MARGIN_LEFT, curY);
+                curY += 4.5;
+                
+                // Draw passage
+                cCtx.fillStyle = '#334155';
+                cCtx.font = `400 3.6px ${fontStack}`;
+                passageLines.forEach((line, lIdx) => {
+                  cCtx.fillText(line, MARGIN_LEFT + 4, curY + lIdx * 4.4);
+                });
+                curY += passageLines.length * 4.4 + 1.0;
                 
                 // Draw answer
                 cCtx.fillStyle = '#065f46';
@@ -5159,7 +5366,7 @@ export function WafiWorksheetBuilder({
                     Language & Vocab
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {['word_meaning_only', 'make_sentence', 'passage_cloze', 'tick_sentence', 'inline_choice'].map((typeId) => {
+                    {['word_meaning_only', 'make_sentence', 'passage_cloze', 'tick_sentence', 'inline_choice', 'passage_split_box'].map((typeId) => {
                       const type = SECTION_TYPES.find((t) => t.id === typeId);
                       const Icon = type?.icon;
                       return (
@@ -5531,6 +5738,42 @@ export function WafiWorksheetBuilder({
                               <input
                                 type="text"
                                 placeholder="e.g. Hong Kong, the Tropic of Cancer"
+                                value={item.answer || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { answer: e.target.value })}
+                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Explanation (optional)</label>
+                              <textarea
+                                placeholder="Teacher's note or explanation..."
+                                value={item.explanation || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { explanation: e.target.value })}
+                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                rows={2}
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        {section.type === 'passage_split_box' && (
+                          <>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Passage with split boxes</label>
+                              <div className="text-xs text-slate-500 mb-1 italic">Use [Option 1 | Option 2] for inline split boxes (paste paragraphs directly)</div>
+                              <textarea
+                                placeholder="e.g. Sarah (1) [ is | are ] a policewoman. She (2) [ work | works ] in the city."
+                                value={item.passage || ''}
+                                onChange={(e) => updateItem(section.id, item.id, { passage: e.target.value })}
+                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono"
+                                rows={4}
+                              />
+                            </div>
+                            <div className="mb-2">
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">Answer</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. is, works"
                                 value={item.answer || ''}
                                 onChange={(e) => updateItem(section.id, item.id, { answer: e.target.value })}
                                 className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
@@ -7589,6 +7832,82 @@ export function WafiWorksheetBuilder({
                               );
                             })}
                           </ol>
+                        )}
+
+                        {/* 11. Passage (Split-Box) */}
+                        {section.type === 'passage_split_box' && (
+                          <div style={{ fontSize: '14px', lineHeight: '2.35', color: '#0f172a', marginBottom: '8px', textIndent: '1.5em' }}>
+                            {section.items.map((item, idx) => {
+                              const passageParts = parseInlineChoiceSentence(item.passage || '');
+                              return (
+                                <div 
+                                  key={item.id} 
+                                  style={{ marginBottom: '8px', lineHeight: '2.35' }}
+                                >
+                                  <span style={{ fontSize: '14px', color: '#0f172a' }}>
+                                    {passageParts.map((part, pIdx) => {
+                                      if (part.type === 'text') {
+                                        return (
+                                          <span key={pIdx}>
+                                            {part.content}
+                                          </span>
+                                        );
+                                      } else if (part.type === 'options') {
+                                        const options = part.content || [];
+                                        const cellWidth = Math.max(...options.map(opt => opt.length)) * 7.5;
+                                        return (
+                                          <span
+                                            key={pIdx}
+                                            style={{
+                                              display: 'inline-flex',
+                                              flexDirection: 'row',
+                                              width: 'max-content',
+                                              verticalAlign: 'middle',
+                                              border: '1px solid #334155',
+                                              margin: '0 4px 0 4px',
+                                              lineHeight: 1.4,
+                                              fontSize: '12px',
+                                              backgroundColor: '#fff',
+                                            }}
+                                            onClick={(e) => {
+                                              const cell = e.target.closest('[data-option-cell]');
+                                              if (cell) {
+                                                cell.style.textDecoration = cell.style.textDecoration === 'line-through' ? 'none' : 'line-through';
+                                              }
+                                            }}
+                                          >
+                                            {options.map((opt, cIdx) => (
+                                              <span
+                                                key={cIdx}
+                                                data-option-cell
+                                                style={{
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'center',
+                                                  flex: 1,
+                                                  minWidth: '45px',
+                                                  height: '24px',
+                                                  borderRight: cIdx < options.length - 1 ? '1px solid #334155' : 'none',
+                                                  padding: '2px 6px',
+                                                  whiteSpace: 'nowrap',
+                                                  fontSize: '12px',
+                                                  cursor: 'pointer',
+                                                  userSelect: 'none',
+                                                }}
+                                              >
+                                                {opt}
+                                              </span>
+                                            ))}
+                                          </span>
+                                        );
+                                      }
+                                      return null;
+                                    })}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         )}
                       </section>
                     ))}
